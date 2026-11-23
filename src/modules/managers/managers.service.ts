@@ -5,6 +5,7 @@ import { AssignmentSide, AssignmentStatus, PortalRole, TenancyStatus } from '../
 import { APP_PERMISSION_GRANTS } from '../access/access.policy';
 import { MailService } from '../notifications/mail.service';
 import {
+  AuditLog,
   MaintenanceRequest,
   ManagerAssignment,
   ManagerAssignmentProperty,
@@ -90,7 +91,7 @@ export class ManagersService {
       entityType: 'manager_assignment',
       entityId: saved.id,
       propertyId: input.propertyIds[0],
-      metadata: { side, permissions: input.permissions.join(',') },
+      metadata: { assignmentId: saved.id, side, permissions: input.permissions.join(',') },
     });
     return this.present(saved, await this.links.find({ where: { assignmentId: saved.id } }));
   }
@@ -119,7 +120,7 @@ export class ManagersService {
       entityType: 'manager_assignment',
       entityId: assignmentId,
       propertyId: input.propertyIds[0],
-      metadata: { permissions: input.permissions.join(',') },
+      metadata: { assignmentId, permissions: input.permissions.join(',') },
     });
     return this.present(assignment, await this.links.find({ where: { assignmentId } }));
   }
@@ -154,6 +155,7 @@ export class ManagersService {
         : 'A manager declined the assignment.',
       dedupeParts: [assignment.id, accept ? 'accepted' : 'declined'],
     });
+    const links = await this.links.find({ where: { assignmentId } });
     await this.audit.record({
       actorUserId: userId,
       actorType: 'USER',
@@ -161,6 +163,8 @@ export class ManagersService {
       action: accept ? 'manager.accepted' : 'manager.declined',
       entityType: 'manager_assignment',
       entityId: assignmentId,
+      propertyId: links[0]?.propertyId ?? null,
+      metadata: { assignmentId },
     });
     return this.present(assignment, await this.links.find({ where: { assignmentId } }));
   }
@@ -170,6 +174,7 @@ export class ManagersService {
     assignment.status = AssignmentStatus.REVOKED;
     assignment.endsAt = new Date();
     await this.assignments.save(assignment);
+    const links = await this.links.find({ where: { assignmentId } });
     await this.audit.record({
       actorUserId: userId,
       actorType: 'USER',
@@ -177,6 +182,8 @@ export class ManagersService {
       action: 'manager.revoked',
       entityType: 'manager_assignment',
       entityId: assignmentId,
+      propertyId: links[0]?.propertyId ?? null,
+      metadata: { assignmentId },
     });
     return this.present(assignment, await this.links.find({ where: { assignmentId } }));
   }
@@ -196,16 +203,53 @@ export class ManagersService {
     return this.presentMany(rows);
   }
 
-  async activity(userId: string, role: PortalRole | null) {
+  async activity(userId: string, role: PortalRole | null, query: {
+    assignmentId?: string;
+    propertyId?: string;
+    limit?: number;
+    offset?: number;
+  }) {
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+    const offset = Math.max(0, Number(query.offset) || 0);
+    if (role === PortalRole.MANAGER) {
+      const scope = await this.managerScope(userId, query.assignmentId, query.propertyId);
+      if (!scope) return { items: [], total: 0, limit, offset };
+      const page = await this.audit.findActivity({
+        actorUserId: userId,
+        propertyIds: scope.propertyIds,
+        assignmentIds: scope.assignmentIds,
+        propertyId: query.propertyId,
+        assignmentId: query.assignmentId,
+        limit,
+        offset,
+      });
+      return { ...(await this.presentActivity(page.rows)), total: page.total, limit, offset };
+    }
     if (role !== PortalRole.OWNER && role !== PortalRole.TENANT) {
       throw new ForbiddenException('Open this from the owner or tenant portal');
     }
     const side = role === PortalRole.TENANT ? AssignmentSide.TENANT : AssignmentSide.OWNER;
-    const rows = await this.assignments.find({ where: { assigningUserId: userId, side } });
-    if (!rows.length) return [];
-    const links = await this.links.find({ where: { assignmentId: In(rows.map((row) => row.id)) } });
-    const propertyIds = [...new Set(links.map((link) => link.propertyId))];
-    return this.audit.listManagerActions(propertyIds);
+    const owned = await this.assignments.find({ where: { assigningUserId: userId, side } });
+    const allowedIds = new Set(owned.map((row) => row.id));
+    if (query.assignmentId && !allowedIds.has(query.assignmentId)) return { items: [], total: 0, limit, offset };
+    const assignmentIds = query.assignmentId ? [query.assignmentId] : [...allowedIds];
+    if (!assignmentIds.length) return { items: [], total: 0, limit, offset };
+    const links = await this.links.find({ where: { assignmentId: In(assignmentIds) } });
+    let propertyIds = [...new Set(links.map((link) => link.propertyId))];
+    if (query.propertyId) {
+      if (!propertyIds.includes(query.propertyId)) return { items: [], total: 0, limit, offset };
+      propertyIds = [query.propertyId];
+    }
+    const page = await this.audit.findActivity({
+      propertyIds,
+      assignmentIds,
+      propertyId: query.propertyId,
+      assignmentId: query.assignmentId,
+      limit,
+      offset,
+    });
+    const presented = await this.presentActivity(page.rows);
+    return { ...presented, total: page.total, limit, offset };
   }
 
   async listForProperty(userId: string, role: PortalRole | null, propertyId: string) {
@@ -285,6 +329,61 @@ export class ManagersService {
       })),
       permissions: this.appPermissionsFor(row.permissions),
     };
+  }
+
+  private async managerScope(userId: string, assignmentId?: string, propertyId?: string) {
+    const rows = await this.assignments.find({ where: { managerUserId: userId } });
+    const allowed = new Set(rows.map((row) => row.id));
+    if (assignmentId && !allowed.has(assignmentId)) return null;
+    const assignmentIds = assignmentId ? [assignmentId] : [...allowed];
+    const links = assignmentIds.length
+      ? await this.links.find({ where: { assignmentId: In(assignmentIds) } })
+      : [];
+    const propertyIds = [...new Set(links.map((link) => link.propertyId))];
+    if (propertyId && !propertyIds.includes(propertyId)) return null;
+    return { assignmentIds, propertyIds: propertyId ? [propertyId] : propertyIds };
+  }
+
+  private async presentActivity(rows: AuditLog[]) {
+    const userIds = [...new Set(rows.map((row) => row.actorUserId).filter((id): id is string => Boolean(id)))];
+    const propertyIds = [...new Set(rows.map((row) => row.propertyId).filter((id): id is string => Boolean(id)))];
+    const users = userIds.length ? await this.users.find({ where: { id: In(userIds) } }) : [];
+    const properties = propertyIds.length ? await this.properties.find({ where: { id: In(propertyIds) } }) : [];
+    const names: Record<string, string> = {
+      'manager.assigned': 'manager.invited',
+      'manager.updated': 'manager.permissions_changed',
+      'agreement.created': 'agreement.uploaded',
+      'tenancy.invited': 'tenant.invited',
+    };
+    return {
+      items: rows.map((row) => {
+        const actor = users.find((user) => user.id === row.actorUserId);
+        const property = properties.find((item) => item.id === row.propertyId);
+        const storedAssignment = row.metadata?.assignmentId;
+        return {
+          id: row.id,
+          action: names[row.action] || row.action,
+          actorName: [actor?.firstName, actor?.lastName].filter(Boolean).join(' ') || null,
+          actorRole: row.activeRole ?? null,
+          assignmentId: row.entityType === 'manager_assignment'
+            ? row.entityId
+            : typeof storedAssignment === 'string' ? storedAssignment : null,
+          propertyCode: property?.visibleCode ?? null,
+          propertyName: property?.name ?? null,
+          details: this.activityDetails(row.metadata),
+          createdAt: row.createdAt,
+        };
+      }),
+    };
+  }
+
+  private activityDetails(metadata?: Record<string, string | number | boolean | null> | null) {
+    if (!metadata) return null;
+    const text = Object.entries(metadata)
+      .filter(([key]) => key !== 'assignmentId')
+      .map(([key, value]) => `${key}: ${value}`)
+      .join(', ');
+    return text || null;
   }
 
   private sideFor(role: PortalRole | null) {

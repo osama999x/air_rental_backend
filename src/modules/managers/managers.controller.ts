@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsEmail, IsOptional, IsString, IsUUID } from 'class-validator';
 import { ActiveRole, CurrentUser } from '../../common/decorators';
@@ -43,8 +43,20 @@ export class ManagersController {
   }
 
   @Get('activity')
-  async activity(@CurrentUser() user: User, @ActiveRole() role: PortalRole) {
-    return new ResponseDto('Manager activity', await this.managers.activity(user.id, role));
+  async activity(
+    @CurrentUser() user: User,
+    @ActiveRole() role: PortalRole,
+    @Query('assignmentId') assignmentId?: string,
+    @Query('propertyId') propertyId?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+  ) {
+    return new ResponseDto('Manager activity', await this.managers.activity(user.id, role, {
+      assignmentId,
+      propertyId,
+      limit: limit ? Number(limit) : undefined,
+      offset: offset ? Number(offset) : undefined,
+    }));
   }
 
   @Get('assignments')

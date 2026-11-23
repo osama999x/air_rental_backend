@@ -79,16 +79,7 @@ export class AgreementsService implements OnModuleInit {
       createdByUserId: userId,
     }));
     await this.tenancies.update({ id: tenancyId }, { endDate: agreement.expiryDate, monthlyRent: agreement.monthlyRent });
-    await this.audit.record({
-      actorUserId: userId,
-      actorType: 'USER',
-      activeRole: role,
-      action: 'agreement.created',
-      entityType: 'agreement',
-      entityId: agreement.id,
-      propertyId: tenancy.propertyId,
-      tenancyId,
-    });
+    await this.auditAgreement(userId, role, 'agreement.created', agreement);
     return this.present(agreement, await this.users.findOne({ where: { id: userId } }));
   }
 
@@ -269,16 +260,7 @@ export class AgreementsService implements OnModuleInit {
       body: `The agreement now expires on ${created.expiryDate}.`,
       dedupeParts: ['renewal', created.id],
     });
-    await this.audit.record({
-      actorUserId: userId,
-      actorType: 'USER',
-      activeRole: role,
-      action: 'agreement.renewed',
-      entityType: 'agreement',
-      entityId: created.id,
-      propertyId: current.propertyId,
-      tenancyId: current.tenancyId,
-    });
+    await this.auditAgreement(userId, role, 'agreement.renewed', created);
     await this.tenancies.update({ id: current.tenancyId }, { endDate: created.expiryDate, monthlyRent: created.monthlyRent });
     return { agreement: this.present(created, await this.users.findOne({ where: { id: userId } })), previousAgreementId: current.id };
   }
@@ -403,6 +385,80 @@ export class AgreementsService implements OnModuleInit {
     await this.jobs.enqueue('agreement.scan', {}, { runAt: tomorrow, dedupeKey: `agreement.scan:${toIsoDate(tomorrow)}` });
   }
 
+  async updateAgreement(userId: string, role: PortalRole | null, id: string, input: {
+    startDate?: string;
+    expiryDate?: string;
+    monthlyRent?: string;
+    securityDeposit?: string;
+    rentDueDay?: number;
+    renewalTerms?: string;
+    additionalTerms?: string;
+    otherTerms?: string;
+  }, file?: Express.Multer.File) {
+    const agreement = await this.writableAgreement(userId, role, id);
+    if (input.rentDueDay != null && (input.rentDueDay < 1 || input.rentDueDay > 28)) {
+      throw new BadRequestException('Rent due day must be between 1 and 28');
+    }
+    const changing = [input.startDate, input.expiryDate, input.monthlyRent, input.securityDeposit, input.renewalTerms, input.additionalTerms, input.otherTerms]
+      .some((value) => value != null) || input.rentDueDay != null || Boolean(file?.buffer?.length);
+    if (!changing) throw new BadRequestException('Send a field to change');
+    if (input.startDate) agreement.startDate = input.startDate.slice(0, 10);
+    if (input.expiryDate) agreement.expiryDate = input.expiryDate.slice(0, 10);
+    if (input.monthlyRent) agreement.monthlyRent = input.monthlyRent;
+    if (input.securityDeposit != null) agreement.securityDeposit = input.securityDeposit;
+    if (input.rentDueDay != null) agreement.rentDueDay = input.rentDueDay;
+    if (input.renewalTerms != null) agreement.renewalTerms = input.renewalTerms;
+    const terms = input.additionalTerms ?? input.otherTerms;
+    if (terms != null) agreement.additionalTerms = terms;
+    if (file?.buffer?.length) {
+      if (agreement.documentStorageKey) await this.storage.remove(agreement.documentStorageKey);
+      const stored = await this.storage.keep({ file });
+      agreement.documentStorageKey = stored.storageKey;
+      agreement.fileOriginalName = stored.originalName;
+      agreement.fileMimeType = stored.mimeType;
+      agreement.fileSizeBytes = stored.size;
+    }
+    const saved = await this.agreements.save(agreement);
+    if (saved.status === AgreementStatus.ACTIVE) {
+      await this.tenancies.update({ id: saved.tenancyId }, {
+        startDate: saved.startDate,
+        endDate: saved.expiryDate,
+        monthlyRent: saved.monthlyRent,
+      });
+    }
+    await this.auditAgreement(userId, role, 'agreement.updated', saved);
+    return this.present(saved, await this.users.findOne({ where: { id: userId } }));
+  }
+
+  async removeAgreement(userId: string, role: PortalRole | null, id: string) {
+    const agreement = await this.writableAgreement(userId, role, id);
+    const tenancy = await this.tenancies.findOne({ where: { id: agreement.tenancyId } });
+    const siblings = await this.agreements.find({
+      where: { tenancyId: agreement.tenancyId },
+      order: { version: 'DESC' },
+    });
+    const previous = siblings.find((row) => row.id !== agreement.id && row.version < agreement.version);
+    if (agreement.status === AgreementStatus.ACTIVE) {
+      if (!previous || agreement.version <= 1) {
+        throw new BadRequestException(tenancy?.status === TenancyStatus.ACTIVE
+          ? 'An active tenancy must keep an agreement'
+          : 'The current agreement can only be removed when a previous version can become current again');
+      }
+      previous.status = AgreementStatus.ACTIVE;
+      await this.agreements.save(previous);
+      await this.tenancies.update({ id: agreement.tenancyId }, {
+        startDate: previous.startDate,
+        endDate: previous.expiryDate,
+        monthlyRent: previous.monthlyRent,
+      });
+    }
+    if (agreement.documentStorageKey) await this.storage.remove(agreement.documentStorageKey);
+    await this.renewals.delete({ newAgreementId: agreement.id });
+    await this.agreements.delete({ id: agreement.id });
+    await this.auditAgreement(userId, role, 'agreement.deleted', agreement);
+    return { id: agreement.id, restoredAgreementId: agreement.status === AgreementStatus.ACTIVE ? previous?.id ?? null : null };
+  }
+
   async download(userId: string, role: PortalRole | null, id: string) {
     const agreement = await this.agreements.findOne({ where: { id } });
     if (!agreement?.documentStorageKey) throw new NotFoundException('Agreement file was not found');
@@ -489,6 +545,41 @@ export class AgreementsService implements OnModuleInit {
     for (const userId of userIds) {
       await this.notifications.notify({ ...input, userId });
     }
+  }
+
+  private async writableAgreement(userId: string, role: PortalRole | null, id: string) {
+    const agreement = await this.agreements.findOne({ where: { id } });
+    if (!agreement) throw new NotFoundException('Agreement was not found');
+    await this.access.assertPermission(userId, role, agreement.propertyId, 'AGREEMENT_MANAGE', agreement.tenancyId);
+    return agreement;
+  }
+
+  private async auditAgreement(userId: string, role: PortalRole | null, action: string, agreement: TenancyAgreement) {
+    let assignmentId: string | null = null;
+    if (role === PortalRole.MANAGER) {
+      const links = await this.assignmentLinks.find({ where: { propertyId: agreement.propertyId } });
+      if (links.length) {
+        const rows = await this.assignments.find({
+          where: {
+            id: In(links.map((link) => link.assignmentId)),
+            managerUserId: userId,
+            status: AssignmentStatus.ACTIVE,
+          },
+        });
+        assignmentId = rows[0]?.id ?? null;
+      }
+    }
+    await this.audit.record({
+      actorUserId: userId,
+      actorType: 'USER',
+      activeRole: role,
+      action,
+      entityType: 'agreement',
+      entityId: agreement.id,
+      propertyId: agreement.propertyId,
+      tenancyId: agreement.tenancyId,
+      metadata: assignmentId ? { assignmentId } : null,
+    });
   }
 
   private async managedTenancy(userId: string, role: PortalRole | null, tenancyId: string) {

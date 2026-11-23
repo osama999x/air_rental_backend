@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { IsDateString, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { ActiveRole, CurrentUser } from '../../common/decorators';
 import { ResponseDto } from '../../common/dto/response';
@@ -29,6 +29,19 @@ class RenewTenancyDto {
 class RenewDto {
   @IsOptional() @IsInt() @Min(1) @Max(30) years?: number;
   @IsOptional() @IsDateString() customEndDate?: string;
+}
+
+const blank = ({ value }: { value: unknown }) => (value === '' || value === null ? undefined : value);
+
+class UpdateAgreementDto {
+  @IsOptional() @Transform(blank) @IsDateString() startDate?: string;
+  @IsOptional() @Transform(blank) @IsDateString() expiryDate?: string;
+  @IsOptional() @Transform(blank) @IsString() monthlyRent?: string;
+  @IsOptional() @Transform(blank) @IsString() securityDeposit?: string;
+  @IsOptional() @Transform(blank) @Type(() => Number) @IsInt() @Min(1) @Max(28) rentDueDay?: number;
+  @IsOptional() @Transform(blank) @IsString() renewalTerms?: string;
+  @IsOptional() @Transform(blank) @IsString() additionalTerms?: string;
+  @IsOptional() @Transform(blank) @IsString() otherTerms?: string;
 }
 
 class RentAdjustmentDto {
@@ -89,6 +102,24 @@ export class AgreementsController {
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return new ResponseDto('Agreement renewed', await this.agreements.renewTenancy(user.id, role, tenancyId, dto, file));
+  }
+
+  @Patch('agreements/:id')
+  @ApiConsumes('application/json', 'multipart/form-data')
+  @UseInterceptors(FileInterceptor('file'))
+  async update(
+    @CurrentUser() user: User,
+    @ActiveRole() role: PortalRole,
+    @Param('id') id: string,
+    @Body() dto: UpdateAgreementDto,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return new ResponseDto('Agreement updated', await this.agreements.updateAgreement(user.id, role, id, dto, file));
+  }
+
+  @Delete('agreements/:id')
+  async remove(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
+    return new ResponseDto('Agreement deleted', await this.agreements.removeAgreement(user.id, role, id));
   }
 
   @Get('agreements/:id/download')
