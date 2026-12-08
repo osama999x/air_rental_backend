@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
@@ -26,6 +26,19 @@ class UploadDocumentDto {
   @ApiPropertyOptional({ example: 'lease.pdf' })
   @IsOptional() @IsString()
   fileName?: string;
+}
+
+class UpdateDocumentDto {
+  @IsOptional() @IsString() title?: string;
+  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsString() expiresAt?: string;
+}
+
+class UpdateInsuranceDto {
+  @IsOptional() @IsString() providerName?: string;
+  @IsOptional() @IsString() policyNumber?: string;
+  @IsOptional() @IsString() startDate?: string;
+  @IsOptional() @IsString() endDate?: string;
 }
 
 class InsuranceDto {
@@ -80,9 +93,39 @@ export class DocumentsController {
     return new ResponseDto('Document stored', await this.documents.upload(user.id, role, dto, file));
   }
 
+  @Patch('documents/:id')
+  async updateDocument(
+    @CurrentUser() user: User,
+    @ActiveRole() role: PortalRole,
+    @Param('id') id: string,
+    @Body() dto: UpdateDocumentDto,
+  ) {
+    return new ResponseDto('Document updated', await this.documents.update(user.id, role, id, dto));
+  }
+
+  @Delete('documents/:id')
+  async removeDocument(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
+    return new ResponseDto('Document removed', await this.documents.remove(user.id, role, id));
+  }
+
   @Get('documents/:id/download')
   download(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
     return this.documents.download(user.id, role, id);
+  }
+
+  @Patch('insurance/:id')
+  async updateInsurance(
+    @CurrentUser() user: User,
+    @ActiveRole() role: PortalRole,
+    @Param('id') id: string,
+    @Body() dto: UpdateInsuranceDto,
+  ) {
+    return new ResponseDto('Insurance updated', await this.documents.updateInsurance(user.id, role, id, dto));
+  }
+
+  @Delete('insurance/:id')
+  async removeInsurance(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
+    return new ResponseDto('Insurance removed', await this.documents.removeInsurance(user.id, role, id));
   }
 
   @Post('insurance')

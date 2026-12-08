@@ -138,6 +138,62 @@ export class DocumentsService implements OnModuleInit {
     return this.storage.deliver(document.storageKey, document.mimeType, document.title || 'document', false);
   }
 
+  async update(userId: string, role: PortalRole | null, id: string, input: { title?: string; expiresAt?: string; category?: string }) {
+    const document = await this.ownedDocument(userId, role, id);
+    if (input.title) document.title = input.title.trim().slice(0, 180);
+    if (input.category) document.category = input.category;
+    if (input.expiresAt != null) document.expiresAt = input.expiresAt || null;
+    return this.documents.save(document);
+  }
+
+  async remove(userId: string, role: PortalRole | null, id: string) {
+    const document = await this.ownedDocument(userId, role, id);
+    await this.documents.delete({ id: document.id });
+    await this.audit.record({
+      actorUserId: userId, actorType: 'USER', activeRole: role, action: 'document.removed',
+      entityType: 'document', entityId: document.id, propertyId: document.propertyId, tenancyId: document.tenancyId,
+    });
+    return { id: document.id };
+  }
+
+  async updateInsurance(userId: string, role: PortalRole | null, id: string, input: {
+    providerName?: string;
+    policyNumber?: string;
+    startDate?: string;
+    endDate?: string;
+  }) {
+    const policy = await this.ownedPolicy(userId, role, id);
+    if (input.providerName) policy.providerName = input.providerName;
+    if (input.policyNumber) policy.policyNumber = input.policyNumber;
+    if (input.startDate) policy.startDate = input.startDate;
+    if (input.endDate) policy.endDate = input.endDate;
+    return this.policies.save(policy);
+  }
+
+  async removeInsurance(userId: string, role: PortalRole | null, id: string) {
+    const policy = await this.ownedPolicy(userId, role, id);
+    await this.policies.delete({ id: policy.id });
+    return { id: policy.id };
+  }
+
+  private async ownedDocument(userId: string, role: PortalRole | null, id: string) {
+    const document = await this.documents.findOne({ where: { id } });
+    if (!document) throw new NotFoundException('Document was not found');
+    if (document.propertyId) {
+      await this.access.assertPermission(userId, role, document.propertyId, 'DOCUMENT_MANAGE', document.tenancyId || undefined);
+    } else {
+      await this.access.assertDocument(userId, role, document);
+    }
+    return document;
+  }
+
+  private async ownedPolicy(userId: string, role: PortalRole | null, id: string) {
+    const policy = await this.policies.findOne({ where: { id } });
+    if (!policy) throw new NotFoundException('Insurance policy was not found');
+    await this.access.assertPermission(userId, role, policy.propertyId, 'INSURANCE_MANAGE', policy.tenancyId || undefined);
+    return policy;
+  }
+
   async addInsurance(userId: string, role: PortalRole | null, input: {
     holderRole: InsuranceHolder;
     propertyId: string;

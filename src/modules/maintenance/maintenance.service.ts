@@ -103,6 +103,19 @@ export class MaintenanceService {
     return request;
   }
 
+  async update(userId: string, role: PortalRole | null, id: string, input: { description?: string; category?: string; priority?: string }) {
+    const request = await this.requests.findOne({ where: { id } });
+    if (!request) throw new NotFoundException('Maintenance request was not found');
+    await this.access.assertPermission(userId, role, request.propertyId, 'MAINTENANCE_CREATE', request.tenancyId || undefined);
+    if (request.status === MaintenanceStatus.COMPLETED || request.status === MaintenanceStatus.CANCELLED || request.status === MaintenanceStatus.REJECTED) {
+      throw new BadRequestException('This repair can no longer be changed');
+    }
+    if (input.description) request.description = input.description;
+    if (input.category) request.category = input.category;
+    if (input.priority) request.priority = input.priority;
+    return this.requests.save(request);
+  }
+
   async list(userId: string, role: PortalRole | null) {
     const rows = await this.requests.find({ order: { createdAt: 'DESC' }, take: 200 });
     const visible = [];

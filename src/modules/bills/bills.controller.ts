@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
@@ -27,6 +27,13 @@ class ProofDto {
   @ApiPropertyOptional()
   @IsOptional() @IsString()
   fileName?: string;
+}
+
+class UpdateBillDto {
+  @IsOptional() @IsString() amount?: string;
+  @IsOptional() @IsString() dueDate?: string;
+  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsString() consumerNumber?: string;
 }
 
 class DecisionDto {
@@ -119,6 +126,16 @@ export class BillsController {
   @ApiQuery({ name: 'propertyId', required: false, schema: { type: 'string', format: 'uuid' } })
   async list(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Query('propertyId') propertyId?: string) {
     return new ResponseDto('Bills', await this.bills.list(user.id, role, propertyId));
+  }
+
+  @Patch('bills/:id')
+  async update(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string, @Body() dto: UpdateBillDto) {
+    return new ResponseDto('Bill updated', await this.bills.update(user.id, role, id, dto));
+  }
+
+  @Delete('bills/:id')
+  async remove(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
+    return new ResponseDto('Bill removed', await this.bills.remove(user.id, role, id));
   }
 
   @Get('bills/:id')

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
@@ -27,6 +27,12 @@ class CreateMaintenanceDto {
   @ApiPropertyOptional()
   @IsOptional() @IsString()
   fileName?: string;
+}
+
+class UpdateMaintenanceDto {
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsString() priority?: string;
 }
 
 class TransitionDto {
@@ -67,6 +73,16 @@ export class MaintenanceController {
   @Get(':id')
   async get(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
     return new ResponseDto('Maintenance request', await this.maintenance.get(user.id, role, id));
+  }
+
+  @Patch(':id')
+  async update(
+    @CurrentUser() user: User,
+    @ActiveRole() role: PortalRole,
+    @Param('id') id: string,
+    @Body() dto: UpdateMaintenanceDto,
+  ) {
+    return new ResponseDto('Repair updated', await this.maintenance.update(user.id, role, id, dto));
   }
 
   @Post(':id/attachments')

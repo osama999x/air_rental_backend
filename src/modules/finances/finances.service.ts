@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { LedgerStatus, PortalRole } from '../../common/enums';
@@ -71,5 +71,37 @@ export class FinancesService {
       status: 'APPROVED',
       createdByUserId: userId,
     }));
+  }
+
+  async listExpenses(userId: string, role: PortalRole | null, propertyId: string) {
+    await this.access.assertFinance(userId, role, propertyId);
+    return this.expenses.find({ where: { propertyId }, order: { incurredOn: 'DESC' }, take: 100 });
+  }
+
+  async updateExpense(userId: string, role: PortalRole | null, id: string, input: {
+    category?: string;
+    amount?: string;
+    incurredOn?: string;
+    description?: string;
+  }) {
+    const row = await this.ownedExpense(userId, role, id);
+    if (input.category) row.category = input.category;
+    if (input.amount) row.amount = input.amount;
+    if (input.incurredOn) row.incurredOn = input.incurredOn;
+    if (input.description != null) row.description = input.description;
+    return this.expenses.save(row);
+  }
+
+  async removeExpense(userId: string, role: PortalRole | null, id: string) {
+    const row = await this.ownedExpense(userId, role, id);
+    await this.expenses.delete({ id: row.id });
+    return { id: row.id };
+  }
+
+  private async ownedExpense(userId: string, role: PortalRole | null, id: string) {
+    const row = await this.expenses.findOne({ where: { id } });
+    if (!row) throw new NotFoundException('Expense was not found');
+    await this.access.assertFinance(userId, role, row.propertyId);
+    return row;
   }
 }

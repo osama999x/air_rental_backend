@@ -141,6 +141,37 @@ export class BillsService implements OnModuleInit {
     return visible;
   }
 
+  async update(userId: string, role: PortalRole | null, id: string, input: {
+    amount?: string;
+    dueDate?: string;
+    category?: string;
+    consumerNumber?: string;
+  }) {
+    const bill = await this.editableBill(userId, role, id);
+    if (input.amount) bill.amount = input.amount;
+    if (input.dueDate) bill.dueDate = input.dueDate;
+    if (input.category) bill.category = input.category as Bill['category'];
+    if (input.consumerNumber != null) bill.consumerNumber = input.consumerNumber || null;
+    const saved = await this.bills.save(bill);
+    await this.audit.record({
+      actorUserId: userId, actorType: 'USER', activeRole: role, action: 'bill.updated',
+      entityType: 'bill', entityId: bill.id, propertyId: bill.propertyId, tenancyId: bill.tenancyId,
+    });
+    return saved;
+  }
+
+  async remove(userId: string, role: PortalRole | null, id: string) {
+    const bill = await this.editableBill(userId, role, id);
+    await this.shares.delete({ billId: bill.id });
+    await this.proofs.delete({ billId: bill.id });
+    await this.bills.delete({ id: bill.id });
+    await this.audit.record({
+      actorUserId: userId, actorType: 'USER', activeRole: role, action: 'bill.removed',
+      entityType: 'bill', entityId: bill.id, propertyId: bill.propertyId, tenancyId: bill.tenancyId,
+    });
+    return { id: bill.id };
+  }
+
   async get(userId: string, role: PortalRole | null, id: string) {
     const bill = await this.visibleBill(userId, role, id);
     const responsibilities = await this.shares.find({ where: { billId: id } });
@@ -297,6 +328,18 @@ export class BillsService implements OnModuleInit {
     if (!proof) throw new NotFoundException('Bill payment proof was not found');
     await this.visibleBill(userId, role, proof.billId);
     return this.storage.deliver(proof.storageKey, proof.mimeType || 'application/octet-stream', 'bill-proof', false);
+  }
+
+  private async editableBill(userId: string, role: PortalRole | null, id: string) {
+    const bill = await this.visibleBill(userId, role, id);
+    await this.access.assertPermission(userId, role, bill.propertyId, 'BILL_MANAGE', bill.tenancyId || undefined);
+    if (bill.status === BillStatus.PAID || bill.status === BillStatus.CANCELLED || bill.status === BillStatus.PARTIAL) {
+      throw new BadRequestException('This bill can no longer be changed');
+    }
+    const approved = await this.proofs.count({ where: { billId: bill.id, status: ProofStatus.APPROVED } });
+    const confirmed = await this.payments.count({ where: { billId: bill.id, status: LedgerStatus.CONFIRMED } });
+    if (approved || confirmed) throw new BadRequestException('This bill can no longer be changed');
+    return bill;
   }
 
   private async visibleBill(userId: string, role: PortalRole | null, id: string) {

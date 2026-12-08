@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { IsDateString, IsOptional, IsString, IsUUID } from 'class-validator';
 import { ActiveRole, CurrentUser } from '../../common/decorators';
@@ -6,6 +6,13 @@ import { ResponseDto } from '../../common/dto/response';
 import { PortalRole } from '../../common/enums';
 import { User } from '../../database/entities';
 import { FinancesService } from './finances.service';
+
+class UpdateExpenseDto {
+  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsString() amount?: string;
+  @IsOptional() @IsDateString() incurredOn?: string;
+  @IsOptional() @IsString() description?: string;
+}
 
 class ExpenseDto {
   @IsUUID() propertyId: string;
@@ -35,8 +42,24 @@ export class FinancesController {
     return new ResponseDto('Property financial summary', await this.finances.summary(user.id, role, propertyId, from, to));
   }
 
+  @Get('expenses')
+  @ApiQuery({ name: 'propertyId', required: true, schema: { type: 'string', format: 'uuid' } })
+  async expenses(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Query('propertyId') propertyId: string) {
+    return new ResponseDto('Expenses', await this.finances.listExpenses(user.id, role, propertyId));
+  }
+
   @Post('expenses')
   async expense(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Body() dto: ExpenseDto) {
     return new ResponseDto('Expense recorded', await this.finances.addExpense(user.id, role, dto));
+  }
+
+  @Patch('expenses/:id')
+  async updateExpense(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string, @Body() dto: UpdateExpenseDto) {
+    return new ResponseDto('Expense updated', await this.finances.updateExpense(user.id, role, id, dto));
+  }
+
+  @Delete('expenses/:id')
+  async removeExpense(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
+    return new ResponseDto('Expense removed', await this.finances.removeExpense(user.id, role, id));
   }
 }
