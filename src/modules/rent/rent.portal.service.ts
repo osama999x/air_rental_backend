@@ -770,10 +770,9 @@ export class RentPortalService {
     const from = query.from?.slice(0, 10);
     const to = query.to?.slice(0, 10);
     if (!from || !to) fail(400, 'from and to are required');
-    const tenancies = role === PortalRole.TENANT
-      ? await this.scoped(userId, role, query.tenancyId, query.propertyId)
-      : await this.financeTenancies(userId, role, query.tenancyId, query.propertyId);
-    if (!tenancies.length && role !== PortalRole.TENANT) throw new ForbiddenException('You cannot view this statement');
+    const visible = await this.scoped(userId, role, query.tenancyId, query.propertyId);
+    const tenancies = role === PortalRole.TENANT ? visible : await this.financeTenancies(userId, role, query.tenancyId, query.propertyId);
+    if (!tenancies.length && visible.length) throw new ForbiddenException('You cannot view this statement');
     const ids = tenancies.map((tenancy) => tenancy.id);
     const records = ids.length ? await this.obligations.find({ where: { tenancyId: In(ids) } }) : [];
     const recordIds = records.map((record) => record.id);
