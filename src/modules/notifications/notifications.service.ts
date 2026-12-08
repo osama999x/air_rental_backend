@@ -133,6 +133,51 @@ export class NotificationsService implements OnModuleInit {
     };
   }
 
+  async reminderSettings(userId: string) {
+    const existing = await this.preferences.findOne({ where: { userId } });
+    const stored = existing?.rentReminderSettings;
+    if (stored?.daysBefore && stored.channels) return stored;
+    return {
+      daysBefore: [3, 1],
+      onDueDate: true,
+      daysAfter: [1, 3, 7],
+      channels: { email: existing?.emailEnabled !== false, push: false },
+    };
+  }
+
+  async updateReminderSettings(userId: string, patch: {
+    daysBefore?: number[];
+    onDueDate?: boolean;
+    daysAfter?: number[];
+    channels?: { email?: boolean; push?: boolean };
+  }) {
+    const current = await this.reminderSettings(userId);
+    const next = {
+      daysBefore: patch.daysBefore ?? current.daysBefore,
+      onDueDate: patch.onDueDate ?? current.onDueDate,
+      daysAfter: patch.daysAfter ?? current.daysAfter,
+      channels: {
+        email: patch.channels?.email ?? current.channels.email,
+        push: patch.channels?.push ?? current.channels.push,
+      },
+    };
+    const existing = await this.preferences.findOne({ where: { userId } });
+    if (!existing) {
+      await this.preferences.save(this.preferences.create({
+        userId,
+        rentReminderSettings: next,
+        rentReminderDays: next.daysBefore[0] ?? 3,
+        emailEnabled: next.channels.email,
+      }));
+    } else {
+      existing.rentReminderSettings = next;
+      existing.rentReminderDays = next.daysBefore[0] ?? existing.rentReminderDays;
+      existing.emailEnabled = next.channels.email;
+      await this.preferences.save(existing);
+    }
+    return next;
+  }
+
   async updatePreferences(userId: string, patch: Partial<NotificationPreference>) {
     const existing = await this.preferences.findOne({ where: { userId } });
     if (!existing) {

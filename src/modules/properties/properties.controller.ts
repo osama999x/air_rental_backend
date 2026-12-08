@@ -77,6 +77,9 @@ class PropertyQuery extends PageQueryDto {
 
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional() @IsUUID() organizationId?: string;
+
+  @ApiPropertyOptional({ example: 'DUE,OVERDUE' })
+  @IsOptional() @IsString() rentStatus?: string;
 }
 
 class TransferDto {

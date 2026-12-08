@@ -5,8 +5,8 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
-import { LedgerStatus, PortalRole, ProofStatus, RentStatus } from '../../common/enums';
+import { DataSource, In, Repository } from 'typeorm';
+import { AgreementStatus, AssignmentStatus, LedgerStatus, PortalRole, ProofStatus, RentStatus, TenancyStatus } from '../../common/enums';
 import { toIsoDate } from '../../common/utils/dates.util';
 import {
   clampRemaining,
@@ -14,13 +14,18 @@ import {
   zeroAmount,
 } from '../../common/utils/money.util';
 import {
+  ManagerAssignment,
+  ManagerAssignmentProperty,
   Property,
   RentObligation,
   RentPayment,
   RentPaymentProof,
+  RentSchedule,
   Tenancy,
   TenancyAgreement,
 } from '../../database/entities';
+import { Permission } from '../../common/constants/permissions';
+import { assignmentGrants } from '../access/access.policy';
 import { AccessService } from '../access/access.service';
 import { AuditService } from '../audit/audit.service';
 import { JobsService } from '../jobs/jobs.service';
@@ -28,6 +33,15 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../storage/storage.service';
 import { confirmedIncome, deriveRentStatus } from './rent.rules';
 import { buildDedupeKey } from '../notifications/notification.rules';
+import {
+  DEFAULT_REMINDERS,
+  dueDateFor,
+  dueWindowDays,
+  isoDaysBetween,
+  isoToday,
+  monthBounds,
+  shiftMonth,
+} from './rent.calendar';
 
 @Injectable()
 export class RentService implements OnModuleInit {
@@ -38,6 +52,9 @@ export class RentService implements OnModuleInit {
     @InjectRepository(Tenancy) private readonly tenancies: Repository<Tenancy>,
     @InjectRepository(TenancyAgreement) private readonly agreements: Repository<TenancyAgreement>,
     @InjectRepository(Property) private readonly properties: Repository<Property>,
+    @InjectRepository(RentSchedule) private readonly schedules: Repository<RentSchedule>,
+    @InjectRepository(ManagerAssignment) private readonly assignments: Repository<ManagerAssignment>,
+    @InjectRepository(ManagerAssignmentProperty) private readonly assignmentLinks: Repository<ManagerAssignmentProperty>,
     private readonly dataSource: DataSource,
     private readonly access: AccessService,
     private readonly audit: AuditService,
@@ -306,17 +323,96 @@ export class RentService implements OnModuleInit {
     if (!obligation) return;
     const payments = await this.payments.find({ where: { obligationId } });
     const proofs = await this.proofs.find({ where: { obligationId } });
+    const property = await this.properties.findOne({ where: { id: obligation.propertyId } });
+    const schedule = await this.schedules.findOne({ where: { tenancyId: obligation.tenancyId } });
     const confirmedAmount = confirmedIncome(payments, obligation.currencyCode);
     const status = deriveRentStatus({
       amount: obligation.amount,
       confirmedAmount,
       currency: obligation.currencyCode,
-      dueDate: obligation.dueDate,
-      today: toIsoDate(new Date()),
+      dueDate: toIsoDate(obligation.dueDate),
+      today: isoToday(property?.timezone),
       pendingProof: proofs.some((proof) => proof.status === ProofStatus.SUBMITTED),
       proofUnderReview: proofs.some((proof) => proof.status === ProofStatus.UNDER_REVIEW),
+      graceDays: schedule?.graceDays ?? 0,
+      dueWindowDays: dueWindowDays(schedule?.reminders),
     });
     await this.obligations.update({ id: obligationId }, { status });
+  }
+
+  async syncSchedule(tenancyId: string): Promise<RentSchedule | null> {
+    const tenancy = await this.tenancies.findOne({ where: { id: tenancyId } });
+    if (!tenancy || tenancy.status !== TenancyStatus.ACTIVE) return null;
+    const agreement = await this.agreements.findOne({
+      where: { tenancyId, status: AgreementStatus.ACTIVE },
+      order: { version: 'DESC' },
+    });
+    const property = await this.properties.findOne({ where: { id: tenancy.propertyId } });
+    const ownerSettings = await this.notifications.reminderSettings(tenancy.ownerUserId);
+    const reminders = {
+      enabled: true,
+      daysBefore: ownerSettings.daysBefore,
+      onDueDate: ownerSettings.onDueDate,
+      daysAfter: ownerSettings.daysAfter,
+    };
+    let schedule = await this.schedules.findOne({ where: { tenancyId } });
+    const amount = agreement?.monthlyRent || tenancy.monthlyRent || '0.00';
+    const currency = agreement?.currencyCode || tenancy.currencyCode;
+    const dueDay = agreement?.rentDueDay || 1;
+    const startDate = toIsoDate(agreement?.startDate || tenancy.startDate);
+    const endDate = agreement?.expiryDate || tenancy.endDate || null;
+    if (!schedule) {
+      schedule = await this.schedules.save(this.schedules.create({
+        tenancyId,
+        propertyId: tenancy.propertyId,
+        agreementId: agreement?.id ?? null,
+        amount,
+        currencyCode: currency,
+        dueDay,
+        startDate,
+        endDate,
+        graceDays: 0,
+        reminders: reminders || DEFAULT_REMINDERS,
+        agreementAmount: amount,
+        agreementDueDay: dueDay,
+      }));
+    } else {
+      const agreementChanged = schedule.agreementAmount !== amount
+        || schedule.agreementDueDay !== dueDay
+        || schedule.currencyCode !== currency;
+      schedule.startDate = startDate;
+      schedule.endDate = endDate;
+      schedule.agreementId = agreement?.id ?? schedule.agreementId;
+      if (agreementChanged) {
+        schedule.amount = amount;
+        schedule.currencyCode = currency;
+        schedule.dueDay = dueDay;
+        schedule.agreementAmount = amount;
+        schedule.agreementDueDay = dueDay;
+        await this.applyFutureAmounts(schedule, property?.timezone);
+      }
+      schedule = await this.schedules.save(schedule);
+    }
+    await this.ensureHorizon(schedule, tenancy, property?.timezone);
+    return schedule;
+  }
+
+  async applyFutureAmounts(schedule: RentSchedule, timeZone?: string | null) {
+    const today = isoToday(timeZone);
+    const [year, month] = today.split('-').map(Number);
+    const rows = await this.obligations.find({ where: { tenancyId: schedule.tenancyId } });
+    for (const row of rows) {
+      const later = row.periodYear > year || (row.periodYear === year && row.periodMonth > month);
+      if (!later) continue;
+      if (row.status === RentStatus.PAID || row.status === RentStatus.PARTIAL) continue;
+      const payments = await this.payments.find({ where: { obligationId: row.id, status: LedgerStatus.CONFIRMED } });
+      if (payments.length) continue;
+      row.amount = schedule.amount;
+      row.currencyCode = schedule.currencyCode;
+      row.dueDate = dueDateFor(row.periodYear, row.periodMonth, schedule.dueDay);
+      await this.obligations.save(row);
+      await this.refreshStatus(row.id);
+    }
   }
 
   private async withTotals(obligation: RentObligation) {
@@ -350,35 +446,91 @@ export class RentService implements OnModuleInit {
     return tenancy;
   }
 
+  private async ensureHorizon(schedule: RentSchedule, tenancy: Tenancy, timeZone?: string | null) {
+    const today = isoToday(timeZone);
+    const [year, month] = today.split('-').map(Number);
+    for (const delta of [0, 1]) {
+      const shifted = shiftMonth(year, month, delta);
+      await this.ensureMonth(schedule, tenancy, shifted.year, shifted.month);
+    }
+  }
+
+  private async ensureMonth(schedule: RentSchedule, tenancy: Tenancy, year: number, month: number) {
+    const bounds = monthBounds(year, month);
+    const end = toIsoDate(schedule.endDate || tenancy.endDate || bounds.end);
+    if (bounds.start > end) return;
+    if (bounds.end < toIsoDate(schedule.startDate)) return;
+    const existing = await this.obligations.findOne({
+      where: { tenancyId: schedule.tenancyId, periodYear: year, periodMonth: month },
+    });
+    if (existing) return;
+    const agreement = schedule.agreementId
+      ? await this.agreements.findOne({ where: { id: schedule.agreementId } })
+      : await this.agreements.findOne({ where: { tenancyId: schedule.tenancyId, status: AgreementStatus.ACTIVE } });
+    if (!agreement) return;
+    const created = await this.obligations.save(this.obligations.create({
+      tenancyId: schedule.tenancyId,
+      agreementId: agreement.id,
+      propertyId: schedule.propertyId,
+      periodYear: year,
+      periodMonth: month,
+      dueDate: dueDateFor(year, month, schedule.dueDay),
+      amount: schedule.amount,
+      currencyCode: schedule.currencyCode,
+      status: RentStatus.UPCOMING,
+    }));
+    await this.refreshStatus(created.id);
+    await this.audit.record({
+      actorType: 'SYSTEM',
+      action: 'rent.record_created',
+      entityType: 'rent_obligation',
+      entityId: created.id,
+      propertyId: schedule.propertyId,
+      tenancyId: schedule.tenancyId,
+    });
+  }
+
   private async scan() {
-    const today = toIsoDate(new Date());
+    const active = await this.tenancies.find({ where: { status: TenancyStatus.ACTIVE } });
+    for (const tenancy of active) {
+      await this.syncSchedule(tenancy.id);
+    }
     const rows = await this.obligations.find();
     for (const row of rows) {
       await this.refreshStatus(row.id);
       const current = await this.obligations.findOne({ where: { id: row.id } });
-      if (!current) continue;
+      if (!current || current.status === RentStatus.PAID) continue;
       const tenancy = await this.tenancies.findOne({ where: { id: current.tenancyId } });
       if (!tenancy?.tenantUserId) continue;
-      const preference = await this.notifications.preferencesFor(tenancy.tenantUserId);
-      const days = preference?.rentReminderDays ?? 3;
-      const auto = preference?.autoRemind ?? true;
-      const target = toIsoDate(new Date(Date.now() + days * 86400000));
-      if (auto && current.dueDate === target && current.status !== RentStatus.PAID) {
-        await this.notifications.notify({
-          userId: tenancy.tenantUserId,
-          type: 'rent.reminder',
-          title: 'Upcoming rent',
-          body: `Rent is due on ${current.dueDate}.`,
-          dedupeParts: ['auto', current.id, current.dueDate],
-        });
+      const property = await this.properties.findOne({ where: { id: current.propertyId } });
+      const schedule = await this.schedules.findOne({ where: { tenancyId: current.tenancyId } });
+      const zonedToday = isoToday(property?.timezone);
+      if (schedule?.reminders?.enabled) {
+        await this.sendScheduledReminder(current, tenancy, schedule, zonedToday);
+      } else {
+        const preference = await this.notifications.preferencesFor(tenancy.tenantUserId);
+        const days = preference?.rentReminderDays ?? 3;
+        const auto = preference?.autoRemind ?? true;
+        const target = toIsoDate(new Date(Date.now() + days * 86400000));
+        if (auto && toIsoDate(current.dueDate) === target) {
+          await this.notifications.notify({
+            userId: tenancy.tenantUserId,
+            type: 'rent.reminder',
+            title: 'Upcoming rent',
+            body: `Rent is due on ${toIsoDate(current.dueDate)}.`,
+            data: { rentRecordId: current.id },
+            dedupeParts: ['auto', current.id, toIsoDate(current.dueDate)],
+          });
+        }
       }
-      if (current.dueDate < today && current.status !== RentStatus.PAID) {
+      if (toIsoDate(current.dueDate) < zonedToday) {
         await this.notifications.notify({
           userId: tenancy.ownerUserId,
           type: 'rent.overdue',
           title: 'Rent overdue',
-          body: `Rent due ${current.dueDate} is still open.`,
-          dedupeParts: ['overdue', current.id, today.slice(0, 7)],
+          body: `Rent due ${toIsoDate(current.dueDate)} is still open.`,
+          data: { rentRecordId: current.id },
+          dedupeParts: ['overdue', current.id, zonedToday.slice(0, 7)],
         });
       }
     }
@@ -386,6 +538,61 @@ export class RentService implements OnModuleInit {
     await this.jobs.enqueue('rent.scan', {}, {
       runAt: tomorrow,
       dedupeKey: buildDedupeKey('rent.scan', [toIsoDate(tomorrow)]),
+    });
+  }
+
+  private async sendScheduledReminder(
+    record: RentObligation,
+    tenancy: Tenancy,
+    schedule: RentSchedule,
+    today: string,
+  ) {
+    const due = toIsoDate(record.dueDate);
+    const before = isoDaysBetween(today, due);
+    const after = isoDaysBetween(due, today);
+    const reminders = schedule.reminders || DEFAULT_REMINDERS;
+    const matches = (before > 0 && reminders.daysBefore.includes(before))
+      || (before === 0 && reminders.onDueDate)
+      || (after > 0 && reminders.daysAfter.includes(after));
+    if (!matches) return;
+    const recipients = new Set<string>();
+    if (tenancy.tenantUserId) recipients.add(tenancy.tenantUserId);
+    const links = await this.assignmentLinks.find({ where: { propertyId: record.propertyId } });
+    if (links.length) {
+      const assignments = await this.assignments.find({
+        where: { id: In(links.map((link) => link.assignmentId)), status: AssignmentStatus.ACTIVE },
+      });
+      for (const assignment of assignments) {
+        if (!assignment.managerUserId) continue;
+        if (assignment.tenancyId && assignment.tenancyId !== tenancy.id) continue;
+        const granted = assignment.permissions.includes('RENT')
+          || assignmentGrants(assignment.permissions, Permission.RENT_VIEW);
+        if (granted) recipients.add(assignment.managerUserId);
+      }
+    }
+    const body = before > 0
+      ? `Rent of ${record.amount} ${record.currencyCode} is due on ${due}.`
+      : after > 0
+        ? `Rent of ${record.amount} ${record.currencyCode} was due on ${due}.`
+        : `Rent of ${record.amount} ${record.currencyCode} is due today.`;
+    for (const userId of recipients) {
+      await this.notifications.notify({
+        userId,
+        type: 'rent.reminder',
+        title: 'Rent reminder',
+        body,
+        data: { rentRecordId: record.id },
+        dedupeParts: ['schedule', record.id, today],
+      });
+    }
+    await this.audit.record({
+      actorType: 'SYSTEM',
+      action: 'rent.reminder_sent',
+      entityType: 'rent_obligation',
+      entityId: record.id,
+      propertyId: record.propertyId,
+      tenancyId: record.tenancyId,
+      metadata: { automatic: true, channel: 'email' },
     });
   }
 }

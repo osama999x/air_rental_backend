@@ -14,7 +14,7 @@ export const APP_PERMISSION_GRANTS: Record<string, PermissionKey[]> = {
   INVITE_TENANTS: [Permission.TENANCY_MANAGE, Permission.PROPERTY_VIEW],
   VIEW_AGREEMENTS: [Permission.DOCUMENT_VIEW, Permission.PROPERTY_VIEW],
   MANAGE_AGREEMENTS: [Permission.AGREEMENT_MANAGE, Permission.DOCUMENT_VIEW, Permission.PROPERTY_VIEW],
-  RENT: [Permission.RENT_VIEW, Permission.PROPERTY_VIEW],
+  RENT: [Permission.RENT_VIEW, Permission.RENT_APPROVE, Permission.PROPERTY_VIEW],
   REPAIRS: [Permission.MAINTENANCE_CREATE, Permission.MAINTENANCE_REVIEW, Permission.PROPERTY_VIEW],
   OWNER_FINANCES: [Permission.FINANCE_VIEW],
 };

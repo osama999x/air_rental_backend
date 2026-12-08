@@ -6,6 +6,7 @@ import {
   sumAmounts,
   zeroAmount,
 } from '../../common/utils/money.util';
+import { addIsoDays, isoDaysBetween } from './rent.calendar';
 
 export interface RentSnapshotInput {
   amount: string;
@@ -15,6 +16,8 @@ export interface RentSnapshotInput {
   today: string;
   pendingProof: boolean;
   proofUnderReview: boolean;
+  graceDays?: number;
+  dueWindowDays?: number;
 }
 
 export function deriveRentStatus(input: RentSnapshotInput): RentStatus {
@@ -31,9 +34,12 @@ export function deriveRentStatus(input: RentSnapshotInput): RentStatus {
   if (input.pendingProof) return RentStatus.PROOF_SUBMITTED;
   const partial =
     compareAmounts(input.confirmedAmount, zeroAmount(input.currency), input.currency) > 0;
-  if (input.dueDate < input.today) return RentStatus.OVERDUE;
+  const overdueAfter = addIsoDays(input.dueDate, input.graceDays ?? 0);
+  if (input.today > overdueAfter) return RentStatus.OVERDUE;
   if (partial) return RentStatus.PARTIAL;
-  if (input.dueDate === input.today) return RentStatus.DUE;
+  if (input.today >= input.dueDate) return RentStatus.DUE;
+  const window = input.dueWindowDays ?? 0;
+  if (isoDaysBetween(input.today, input.dueDate) <= window) return RentStatus.DUE;
   return RentStatus.UPCOMING;
 }
 

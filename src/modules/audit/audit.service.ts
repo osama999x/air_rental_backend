@@ -25,6 +25,10 @@ export class AuditService {
     @InjectRepository(AuditLog) private readonly logs: Repository<AuditLog>,
   ) {}
 
+  async forEntity(entityId: string) {
+    return this.logs.find({ where: { entityId }, order: { createdAt: 'ASC' } });
+  }
+
   async listForProperty(propertyId: string) {
     const rows = await this.logs.find({
       where: { propertyId },
@@ -78,7 +82,7 @@ export class AuditService {
         scoped = true;
       }
       if (propertyIds.length) {
-        const propertyClause = `log.propertyId IN (:...propertyIds) AND (log.activeRole = 'MANAGER' OR log.action LIKE 'agreement.%' OR log.action LIKE 'manager.%' OR log.action = 'tenancy.invited')`;
+        const propertyClause = `log.propertyId IN (:...propertyIds) AND (log.activeRole = 'MANAGER' OR log.action LIKE 'agreement.%' OR log.action LIKE 'manager.%' OR log.action LIKE 'rent.%' OR log.action = 'tenancy.invited')`;
         if (scoped) clause.orWhere(propertyClause, { propertyIds });
         else clause.where(propertyClause, { propertyIds });
       }

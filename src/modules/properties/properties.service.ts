@@ -1,8 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
-import { MediaKind, PortalRole, PropertyStatus, PropertyType } from '../../common/enums';
-import { City, Country, Property, PropertyCodeSequence, PropertyMedia, PropertyOwnershipHistory, Tenancy } from '../../database/entities';
+import { MediaKind, PortalRole, PropertyStatus, PropertyType, RentStatus } from '../../common/enums';
+import { City, Country, Property, PropertyCodeSequence, PropertyMedia, PropertyOwnershipHistory, RentObligation, Tenancy } from '../../database/entities';
 import { AccessService } from '../access/access.service';
 import { canReadProperty, hasPermission } from '../access/access.policy';
 import { AuditService } from '../audit/audit.service';
@@ -18,6 +18,7 @@ export class PropertiesService {
     @InjectRepository(Country) private readonly countries: Repository<Country>,
     @InjectRepository(City) private readonly cities: Repository<City>,
     @InjectRepository(Tenancy) private readonly tenancies: Repository<Tenancy>,
+    @InjectRepository(RentObligation) private readonly obligations: Repository<RentObligation>,
     private readonly dataSource: DataSource,
     private readonly access: AccessService,
     private readonly audit: AuditService,
@@ -118,15 +119,25 @@ export class PropertiesService {
     page: number;
     pageSize: number;
     search?: string;
+    rentStatus?: string;
   }) {
     const actor = await this.access.actor(userId, role);
     if (!role) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };
-    const ids = role === PortalRole.TENANT
+    let ids = role === PortalRole.TENANT
       ? actor.tenantPropertyIds
       : role === PortalRole.MANAGER
         ? actor.assignments.filter((item) => item.status === 'ACTIVE').flatMap((item) => item.propertyIds)
         : actor.ownedPropertyIds;
     if (!ids.length) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };
+    if (query.rentStatus) {
+      const statuses = query.rentStatus.split(',').map((item) => item.trim()).filter((item): item is RentStatus =>
+        Object.values(RentStatus).includes(item as RentStatus));
+      if (!statuses.length) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };
+      const rows = await this.obligations.find({ where: { propertyId: In(ids), status: In(statuses) } });
+      const allowed = new Set(rows.map((row) => row.propertyId));
+      ids = ids.filter((id) => allowed.has(id));
+      if (!ids.length) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };
+    }
     const qb = this.properties.createQueryBuilder('property')
       .where('property.id IN (:...ids)', { ids })
       .andWhere('property.archivedAt IS NULL');

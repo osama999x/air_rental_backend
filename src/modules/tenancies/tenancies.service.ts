@@ -38,6 +38,7 @@ import {
 } from '../../database/entities';
 import { TENANCY_LIST_PERMISSIONS } from '../access/access.policy';
 import { AccessService } from '../access/access.service';
+import { RentService } from '../rent/rent.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { JobsService } from '../jobs/jobs.service';
@@ -71,6 +72,7 @@ export class TenanciesService implements OnModuleInit {
     private readonly storage: StorageService,
     private readonly auth: AuthService,
     private readonly identity: IdentityDocumentsService,
+    private readonly rent: RentService,
   ) {}
 
   onModuleInit() {
@@ -375,6 +377,7 @@ export class TenanciesService implements OnModuleInit {
       propertyId: tenancy.propertyId,
       tenancyId,
     });
+    await this.rent.syncSchedule(tenancyId);
     return this.tenancies.findOne({ where: { id: tenancyId } });
   }
 

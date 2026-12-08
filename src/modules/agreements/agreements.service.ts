@@ -8,6 +8,7 @@ import { assertAllowedUpload } from '../../common/utils/files.util';
 import { compareAmounts, zeroAmount } from '../../common/utils/money.util';
 import { AgreementRenewal, ManagerAssignment, ManagerAssignmentProperty, Property, RentObligation, Tenancy, TenancyAgreement, User } from '../../database/entities';
 import { AccessService } from '../access/access.service';
+import { RentService } from '../rent/rent.service';
 import { AuditService } from '../audit/audit.service';
 import { JobsService } from '../jobs/jobs.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -31,6 +32,7 @@ export class AgreementsService implements OnModuleInit {
     private readonly jobs: JobsService,
     private readonly storage: StorageService,
     private readonly config: ConfigService,
+    private readonly rent: RentService,
   ) {}
 
   onModuleInit() {
@@ -79,6 +81,7 @@ export class AgreementsService implements OnModuleInit {
       createdByUserId: userId,
     }));
     await this.tenancies.update({ id: tenancyId }, { endDate: agreement.expiryDate, monthlyRent: agreement.monthlyRent });
+    await this.rent.syncSchedule(tenancyId);
     await this.auditAgreement(userId, role, 'agreement.created', agreement);
     return this.present(agreement, await this.users.findOne({ where: { id: userId } }));
   }
@@ -262,6 +265,7 @@ export class AgreementsService implements OnModuleInit {
     });
     await this.auditAgreement(userId, role, 'agreement.renewed', created);
     await this.tenancies.update({ id: current.tenancyId }, { endDate: created.expiryDate, monthlyRent: created.monthlyRent });
+    await this.rent.syncSchedule(current.tenancyId);
     return { agreement: this.present(created, await this.users.findOne({ where: { id: userId } })), previousAgreementId: current.id };
   }
 
@@ -332,6 +336,7 @@ export class AgreementsService implements OnModuleInit {
       tenancyId: current.tenancyId,
       metadata: { effectiveDate, monthlyRent: input.monthlyRent, reason: input.reason },
     });
+    await this.rent.syncSchedule(current.tenancyId);
     return {
       agreement: created.agreement,
       previousAgreementId: current.id,
@@ -413,6 +418,7 @@ export class AgreementsService implements OnModuleInit {
     if (file?.buffer?.length) {
       if (agreement.documentStorageKey) await this.storage.remove(agreement.documentStorageKey);
       const stored = await this.storage.keep({ file });
+      if (!stored) throw new BadRequestException('Choose a file');
       agreement.documentStorageKey = stored.storageKey;
       agreement.fileOriginalName = stored.originalName;
       agreement.fileMimeType = stored.mimeType;
@@ -425,6 +431,7 @@ export class AgreementsService implements OnModuleInit {
         endDate: saved.expiryDate,
         monthlyRent: saved.monthlyRent,
       });
+      await this.rent.syncSchedule(saved.tenancyId);
     }
     await this.auditAgreement(userId, role, 'agreement.updated', saved);
     return this.present(saved, await this.users.findOne({ where: { id: userId } }));
@@ -451,6 +458,7 @@ export class AgreementsService implements OnModuleInit {
         endDate: previous.expiryDate,
         monthlyRent: previous.monthlyRent,
       });
+      await this.rent.syncSchedule(agreement.tenancyId);
     }
     if (agreement.documentStorageKey) await this.storage.remove(agreement.documentStorageKey);
     await this.renewals.delete({ newAgreementId: agreement.id });

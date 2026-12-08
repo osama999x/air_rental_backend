@@ -354,6 +354,8 @@ export class ManagersService {
       'manager.updated': 'manager.permissions_changed',
       'agreement.created': 'agreement.uploaded',
       'tenancy.invited': 'tenant.invited',
+      'rent.proof_approved': 'rent.payment_approved',
+      'rent.proof_rejected': 'rent.payment_rejected',
     };
     return {
       items: rows.map((row) => {

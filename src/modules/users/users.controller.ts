@@ -1,12 +1,14 @@
-import { Body, Controller, Get, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsEnum, IsIn, IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateNested } from 'class-validator';
 import { ActiveRole, CurrentUser } from '../../common/decorators';
 import { ResponseDto } from '../../common/dto/response';
 import { AccountCategory, PortalRole } from '../../common/enums';
 import { User } from '../../database/entities';
 import { AuthService } from '../auth/auth.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from './users.service';
 
 class UpdateMeDto {
@@ -64,6 +66,18 @@ class ProfileDto {
   @IsOptional() @IsString() emergencyContactRelationship?: string;
 }
 
+class ReminderChannelsDto {
+  @IsOptional() @IsBoolean() email?: boolean;
+  @IsOptional() @IsBoolean() push?: boolean;
+}
+
+class ReminderSettingsDto {
+  @IsOptional() @IsArray() @IsInt({ each: true }) @Min(0, { each: true }) @Max(28, { each: true }) daysBefore?: number[];
+  @IsOptional() @IsBoolean() onDueDate?: boolean;
+  @IsOptional() @IsArray() @IsInt({ each: true }) @Min(0, { each: true }) @Max(90, { each: true }) daysAfter?: number[];
+  @IsOptional() @ValidateNested() @Type(() => ReminderChannelsDto) channels?: ReminderChannelsDto;
+}
+
 class RoleDto {
   @IsIn([PortalRole.OWNER, PortalRole.TENANT, PortalRole.MANAGER])
   role: PortalRole;
@@ -76,7 +90,24 @@ export class UsersController {
   constructor(
     private readonly users: UsersService,
     private readonly auth: AuthService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  @Get('me/reminder-settings')
+  async reminderSettings(@CurrentUser() user: User, @ActiveRole() role: PortalRole) {
+    if (role !== PortalRole.OWNER) throw new ForbiddenException('Rent reminder settings are for the owner');
+    return new ResponseDto('Reminder settings', await this.notifications.reminderSettings(user.id));
+  }
+
+  @Patch('me/reminder-settings')
+  async updateReminderSettings(
+    @CurrentUser() user: User,
+    @ActiveRole() role: PortalRole,
+    @Body() dto: ReminderSettingsDto,
+  ) {
+    if (role !== PortalRole.OWNER) throw new ForbiddenException('Rent reminder settings are for the owner');
+    return new ResponseDto('Reminder settings updated', await this.notifications.updateReminderSettings(user.id, dto));
+  }
 
   @Get('me')
   async me(@CurrentUser() user: User) {

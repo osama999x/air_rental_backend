@@ -45,6 +45,52 @@ export class RentObligation extends BaseEntity {
   @Index()
   @Column({ type: 'varchar', length: 24, default: RentStatus.UPCOMING })
   status: RentStatus;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  lastReminderAt?: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  note?: string | null;
+}
+
+@Entity('rent_schedules')
+export class RentSchedule extends BaseEntity {
+  @Index({ unique: true })
+  @Column({ type: 'uuid' })
+  tenancyId: string;
+
+  @Column({ type: 'uuid' })
+  propertyId: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  agreementId?: string | null;
+
+  @Column({ type: 'decimal', precision: 19, scale: 4 })
+  amount: string;
+
+  @Column({ type: 'varchar', length: 3 })
+  currencyCode: string;
+
+  @Column({ type: 'int' })
+  dueDay: number;
+
+  @Column({ type: 'date' })
+  startDate: string;
+
+  @Column({ type: 'date', nullable: true })
+  endDate?: string | null;
+
+  @Column({ type: 'int', default: 0 })
+  graceDays: number;
+
+  @Column({ type: 'simple-json' })
+  reminders: { enabled: boolean; daysBefore: number[]; onDueDate: boolean; daysAfter: number[] };
+
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
+  agreementAmount?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  agreementDueDay?: number | null;
 }
 
 @Entity('rent_payments')
@@ -84,6 +130,36 @@ export class RentPayment extends CreatedEntity {
 
   @Column({ type: 'uuid' })
   createdByUserId: string;
+
+  @Column({ type: 'date', nullable: true })
+  paidOn?: string | null;
+
+  @Column({ type: 'decimal', precision: 19, scale: 4, nullable: true })
+  approvedAmount?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  note?: string | null;
+
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  receiptNumber?: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  storageKey?: string | null;
+
+  @Column({ type: 'varchar', length: 180, nullable: true })
+  fileOriginalName?: string | null;
+
+  @Column({ type: 'varchar', length: 80, nullable: true })
+  fileMimeType?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  fileSizeBytes?: number | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  fileHash?: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  submittedRole?: string | null;
 }
 
 @Entity('rent_payment_proofs')
@@ -115,6 +191,46 @@ export class RentPaymentProof extends CreatedEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   reviewedAt?: Date | null;
+
+  @Column({ type: 'varchar', length: 180, nullable: true })
+  fileOriginalName?: string | null;
+
+  @Column({ type: 'varchar', length: 80, nullable: true })
+  fileMimeType?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  fileSizeBytes?: number | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  fileHash?: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  paidOn?: string | null;
+
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  method?: string | null;
+
+  @Column({ type: 'varchar', length: 80, nullable: true })
+  reference?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  note?: string | null;
+
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  rejectionReason?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  reviewStartedAt?: Date | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  submittedRole?: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  reviewedRole?: string | null;
+
+  @Index({ unique: true })
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  idempotencyKey?: string | null;
 }
 
 @Entity('utility_providers')

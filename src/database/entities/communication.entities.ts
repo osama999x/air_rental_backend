@@ -130,6 +130,14 @@ export class NotificationPreference extends BaseEntity {
 
   @Column({ default: true })
   autoRemind: boolean;
+
+  @Column({ type: 'simple-json', nullable: true })
+  rentReminderSettings?: {
+    daysBefore: number[];
+    onDueDate: boolean;
+    daysAfter: number[];
+    channels: { email: boolean; push: boolean };
+  } | null;
 }
 
 @Entity('notification_deliveries')

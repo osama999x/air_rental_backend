@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators';
 import { PageQueryDto } from '../../common/dto/page-query.dto';
@@ -27,9 +27,22 @@ export class NotificationsController {
   @Get()
   async list(@CurrentUser() user: User, @Query() query: PageQueryDto) {
     const data = await this.notifications.list(user.id, query.page, query.pageSize);
-    return new ResponseDto('Notifications', data);
+    return new ResponseDto('Notifications', {
+      ...data,
+      items: data.items.map((item) => ({
+        id: item.id,
+        type: item.type,
+        title: item.title,
+        body: item.body,
+        createdAt: item.createdAt,
+        readAt: item.readAt ?? null,
+        rentRecordId: item.data?.rentRecordId ?? null,
+        paymentId: item.data?.paymentId ?? null,
+      })),
+    });
   }
 
+  @Post(':id/read')
   @Patch(':id/read')
   async read(@CurrentUser() user: User, @Param('id') id: string) {
     return new ResponseDto('Notification marked read', await this.notifications.markRead(user.id, id));

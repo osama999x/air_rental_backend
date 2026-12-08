@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { City, Country, Property, PropertyMedia, Tenancy } from '../../database/entities';
+import { City, Country, Property, PropertyMedia, RentObligation, Tenancy } from '../../database/entities';
 import { PropertiesController } from './properties.controller';
 import { PropertiesService } from './properties.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Property, PropertyMedia, Country, City, Tenancy])],
+  imports: [TypeOrmModule.forFeature([Property, PropertyMedia, Country, City, Tenancy, RentObligation])],
   controllers: [PropertiesController],
   providers: [PropertiesService],
   exports: [PropertiesService],

@@ -32,15 +32,21 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     this.logger.error(`${exception?.name || 'Error'}: ${exception?.message || 'Unknown error'}`);
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
-    let message = 'Internal Server Error';
+    let message: string | string[] = 'Internal Server Error';
+    let code: string | undefined;
+    let retryAfter: number | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const exceptionResponse = exception.getResponse();
-      message =
-        typeof exceptionResponse === 'string'
-          ? exceptionResponse
-          : (exceptionResponse as any).message || message;
+      if (typeof exceptionResponse === 'string') {
+        message = exceptionResponse;
+      } else {
+        const body = exceptionResponse as { message?: string | string[]; code?: string; retryAfter?: number };
+        message = body.message || message;
+        if (typeof body.code === 'string') code = body.code;
+        if (typeof body.retryAfter === 'number') retryAfter = body.retryAfter;
+      }
     } else if (exception instanceof QueryFailedError) {
       const error = this.handleDatabaseError(exception);
       status = error.statusCode;
@@ -72,12 +78,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       message = exception.message;
     }
 
-    const responsePayload = {
+    const responsePayload: Record<string, unknown> = {
       status: 'error',
       message: message,
       timestamp: new Date().toISOString(),
       path: request.url,
     };
+    if (code) responsePayload.code = code;
+    if (retryAfter != null) responsePayload.retryAfter = retryAfter;
 
     response.status(status).json(responsePayload);
   }

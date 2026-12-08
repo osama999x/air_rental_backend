@@ -162,6 +162,26 @@ describe('Air Rental business rules', () => {
       pendingProof: true,
       proofUnderReview: false,
     })).toBe('PROOF_SUBMITTED');
+    expect(deriveRentStatus({
+      amount: '100.00',
+      confirmedAmount: '0.00',
+      currency: 'USD',
+      dueDate: '2026-10-01',
+      today: '2026-10-03',
+      pendingProof: false,
+      proofUnderReview: false,
+      graceDays: 5,
+    })).toBe('DUE');
+    expect(deriveRentStatus({
+      amount: '100.00',
+      confirmedAmount: '0.00',
+      currency: 'USD',
+      dueDate: '2026-10-10',
+      today: '2026-10-08',
+      pendingProof: false,
+      proofUnderReview: false,
+      dueWindowDays: 3,
+    })).toBe('DUE');
     expect(netIncome('100.00', '30.00', 'USD')).toBe('70.00');
   });
 
