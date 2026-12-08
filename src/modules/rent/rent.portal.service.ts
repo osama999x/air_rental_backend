@@ -99,7 +99,7 @@ export class RentPortalService {
   async schedule(userId: string, role: PortalRole | null, tenancyId: string) {
     const tenancy = await this.visibleTenancy(userId, role, tenancyId, 'RENT_VIEW');
     const schedule = await this.rent.syncSchedule(tenancy.id);
-    if (!schedule) throw new NotFoundException('Rent schedule was not found');
+    if (!schedule) throw new NotFoundException('Rent schedule not found');
     return this.presentSchedule(schedule);
   }
 
@@ -112,7 +112,7 @@ export class RentPortalService {
   }) {
     const tenancy = await this.visibleTenancy(userId, role, tenancyId, 'AGREEMENT_MANAGE');
     const schedule = await this.rent.syncSchedule(tenancy.id);
-    if (!schedule) throw new NotFoundException('Rent schedule was not found');
+    if (!schedule) throw new NotFoundException('Rent schedule not found');
     const changing = [patch.amount, patch.currencyCode, patch.dueDay, patch.graceDays, patch.reminders].some((value) => value != null);
     if (!changing) fail(400, 'Send a field to change');
     const currency = (patch.currencyCode || schedule.currencyCode).toUpperCase();
@@ -211,7 +211,7 @@ export class RentPortalService {
   async generate(userId: string, role: PortalRole | null, tenancyId: string) {
     await this.visibleTenancy(userId, role, tenancyId, 'RENT_APPROVE');
     const schedule = await this.rent.syncSchedule(tenancyId);
-    if (!schedule) throw new NotFoundException('Rent schedule was not found');
+    if (!schedule) throw new NotFoundException('Rent schedule not found');
     return this.records(userId, role, { tenancyId, page: 1, pageSize: 24, sort: 'dueDate:asc' });
   }
 
@@ -576,16 +576,13 @@ export class RentPortalService {
     const tenancy = await this.tenancies.findOne({ where: { id: row.tenancyId } });
     if (tenancy) {
       await this.auditRent(userId, role, 'rent.payment_approved', proof.id, tenancy, { rentRecordId: row.id, amount });
-      if (tenancy.tenantUserId) {
-        await this.notifications.notify({
-          userId: tenancy.tenantUserId,
-          type: 'rent.payment_approved',
-          title: 'Rent payment approved',
-          body: `Your payment of ${money(amount, row.currencyCode)} ${row.currencyCode} was approved.`,
-          data: { rentRecordId: row.id, paymentId: proof.id },
-          dedupeParts: ['approved', proof.id],
-        });
-      }
+      await this.notifyDecision(tenancy, proof.submittedByUserId, {
+        type: 'rent.payment_approved',
+        title: 'Rent payment approved',
+        body: `Your payment of ${money(amount, row.currencyCode)} ${row.currencyCode} was approved.`,
+        data: { rentRecordId: row.id, paymentId: proof.id },
+        dedupeParts: ['approved', proof.id],
+      });
     }
     return this.presentProof(proof, row);
   }
@@ -611,16 +608,13 @@ export class RentPortalService {
     const tenancy = await this.tenancies.findOne({ where: { id: row.tenancyId } });
     if (tenancy) {
       await this.auditRent(userId, role, 'rent.payment_rejected', proof.id, tenancy, { rentRecordId: row.id });
-      if (tenancy.tenantUserId) {
-        await this.notifications.notify({
-          userId: tenancy.tenantUserId,
-          type: 'rent.payment_rejected',
-          title: 'Rent payment rejected',
-          body: text,
-          data: { rentRecordId: row.id, paymentId: proof.id },
-          dedupeParts: ['rejected', proof.id],
-        });
-      }
+      await this.notifyDecision(tenancy, proof.submittedByUserId, {
+        type: 'rent.payment_rejected',
+        title: 'Rent payment rejected',
+        body: text,
+        data: { rentRecordId: row.id, paymentId: proof.id },
+        dedupeParts: ['rejected', proof.id],
+      });
     }
     return this.presentProof(proof, row);
   }
@@ -1164,6 +1158,19 @@ export class RentPortalService {
       }
     }
     return [...recipients];
+  }
+
+  private async notifyDecision(
+    tenancy: Tenancy,
+    submitterId: string | null | undefined,
+    input: { type: string; title: string; body: string; data: Record<string, string>; dedupeParts: string[] },
+  ) {
+    const recipients = new Set<string>();
+    if (submitterId) recipients.add(submitterId);
+    if (tenancy.tenantUserId) recipients.add(tenancy.tenantUserId);
+    for (const userId of recipients) {
+      await this.notifications.notify({ userId, ...input });
+    }
   }
 
   private async notifyProof(tenancy: Tenancy, row: RentObligation, paymentId: string) {
