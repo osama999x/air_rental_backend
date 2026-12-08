@@ -318,6 +318,14 @@ export class RentService implements OnModuleInit {
     return { reminded: true };
   }
 
+  async refreshOpenForProperties(propertyIds: string[]) {
+    if (!propertyIds.length) return;
+    const rows = await this.obligations.find({ where: { propertyId: In(propertyIds) } });
+    for (const row of rows) {
+      if (row.status !== RentStatus.PAID) await this.refreshStatus(row.id);
+    }
+  }
+
   async refreshStatus(obligationId: string) {
     const obligation = await this.obligations.findOne({ where: { id: obligationId } });
     if (!obligation) return;

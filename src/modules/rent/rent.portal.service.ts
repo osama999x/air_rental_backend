@@ -67,6 +67,14 @@ function money(amount: string | number | null | undefined, currency: string): st
   return addAmounts(String(amount ?? '0'), '0', currency || 'USD');
 }
 
+function apiPath(path: string): string {
+  return `/api/v1/${path}`;
+}
+
+function systemActor() {
+  return { firstName: null, lastName: null, role: null };
+}
+
 @Injectable()
 export class RentPortalService {
   constructor(
@@ -224,32 +232,36 @@ export class RentPortalService {
       return { firstName: user.firstName, lastName: user.lastName, role: actedAs || null };
     };
     const events: Array<Record<string, unknown>> = [{
+      id: `${row.id}:created`,
       type: 'CREATED',
       at: row.createdAt,
-      actor: null,
+      actor: systemActor(),
     }];
     for (const proof of proofs) {
       events.push({
+        id: `${proof.id}:submitted`,
         type: 'PROOF_SUBMITTED',
         at: proof.createdAt,
-        actor: person(proof.submittedByUserId, proof.submittedRole),
+        actor: person(proof.submittedByUserId, proof.submittedRole) || systemActor(),
         amount: money(proof.amount, row.currencyCode),
         note: proof.note || null,
         paymentId: proof.id,
       });
       if (proof.reviewStartedAt) {
         events.push({
+          id: `${proof.id}:review`,
           type: 'REVIEW_STARTED',
           at: proof.reviewStartedAt,
-          actor: person(proof.reviewedByUserId, proof.reviewedRole),
+          actor: person(proof.reviewedByUserId, proof.reviewedRole) || systemActor(),
           paymentId: proof.id,
         });
       }
       if (proof.status === ProofStatus.APPROVED) {
         events.push({
+          id: `${proof.id}:approved`,
           type: 'PAYMENT_APPROVED',
           at: proof.reviewedAt || proof.createdAt,
-          actor: person(proof.reviewedByUserId, proof.reviewedRole),
+          actor: person(proof.reviewedByUserId, proof.reviewedRole) || systemActor(),
           amount: money(proof.amount, row.currencyCode),
           note: proof.reviewNotes || null,
           paymentId: proof.id,
@@ -257,9 +269,10 @@ export class RentPortalService {
       }
       if (proof.status === ProofStatus.REJECTED) {
         events.push({
+          id: `${proof.id}:rejected`,
           type: 'PAYMENT_REJECTED',
           at: proof.reviewedAt || proof.createdAt,
-          actor: person(proof.reviewedByUserId, proof.reviewedRole),
+          actor: person(proof.reviewedByUserId, proof.reviewedRole) || systemActor(),
           amount: money(proof.amount, row.currencyCode),
           note: proof.rejectionReason || proof.reviewNotes || null,
           paymentId: proof.id,
@@ -269,9 +282,10 @@ export class RentPortalService {
     for (const payment of payments) {
       if (payment.method === 'PROOF' || payment.idempotencyKey?.startsWith('proof:')) continue;
       events.push({
+        id: `${payment.id}:recorded`,
         type: 'PAYMENT_RECORDED',
         at: payment.paidAt || payment.createdAt,
-        actor: person(payment.createdByUserId, payment.submittedRole),
+        actor: person(payment.createdByUserId, payment.submittedRole) || systemActor(),
         amount: money(payment.approvedAmount || payment.amount, row.currencyCode),
         note: payment.note || payment.reviewNotes || null,
         paymentId: payment.id,
@@ -281,23 +295,35 @@ export class RentPortalService {
     for (const log of logs) {
       if (log.action !== 'rent.reminder_sent') continue;
       events.push({
+        id: `${log.id}:reminder`,
         type: 'REMINDER_SENT',
         at: log.createdAt,
-        actor: null,
+        actor: systemActor(),
         channel: 'email',
         automatic: log.metadata?.automatic === true || log.metadata?.automatic === 'true',
       });
     }
     if (row.status === RentStatus.PAID) {
       const latest = payments.filter((payment) => payment.status === LedgerStatus.CONFIRMED).at(-1);
-      events.push({ type: 'PAID', at: latest?.paidAt || latest?.createdAt || row.updatedAt, actor: null });
+      events.push({
+        id: `${row.id}:paid`,
+        type: 'PAID',
+        at: latest?.paidAt || latest?.createdAt || row.updatedAt,
+        actor: systemActor(),
+      });
     }
     const today = isoToday(property?.timezone);
     const overdueOn = addIsoDays(toIsoDate(row.dueDate), schedule?.graceDays ?? 0);
     const paid = confirmedIncome(payments, row.currencyCode);
     const remaining = clampRemaining(row.amount, paid, row.currencyCode).remaining;
     if (today > overdueOn && compareAmounts(remaining, zeroAmount(row.currencyCode), row.currencyCode) > 0) {
-      events.push({ type: 'OVERDUE', at: `${addIsoDays(overdueOn, 1)}T00:00:00.000Z`, actor: null, automatic: true });
+      events.push({
+        id: `${row.id}:overdue`,
+        type: 'OVERDUE',
+        at: `${addIsoDays(overdueOn, 1)}T00:00:00.000Z`,
+        actor: systemActor(),
+        automatic: true,
+      });
     }
     events.sort((left, right) => new Date(String(left.at)).getTime() - new Date(String(right.at)).getTime());
     return events;
@@ -396,7 +422,15 @@ export class RentPortalService {
     if (compareAmounts(remaining, zeroAmount(row.currencyCode), row.currencyCode) === 0) {
       fail(409, 'This rent is already paid', 'RENT_ALREADY_PAID');
     }
-    if (compareAmounts(input.amount, remaining, row.currencyCode) > 0) {
+    const openProofs = await this.proofs.find({ where: { obligationId: row.id } });
+    const pending = sumAmounts(
+      openProofs
+        .filter((proof) => proof.status === ProofStatus.SUBMITTED || proof.status === ProofStatus.UNDER_REVIEW)
+        .map((proof) => proof.amount),
+      row.currencyCode,
+    );
+    const ceiling = addAmounts(remaining, pending, row.currencyCode);
+    if (compareAmounts(input.amount, ceiling, row.currencyCode) > 0) {
       fail(400, 'The amount is more than the remaining rent', 'AMOUNT_EXCEEDS_REMAINING');
     }
     await this.assertUnique(row.id, input.reference, file);
@@ -636,7 +670,7 @@ export class RentPortalService {
         currencyCode: record?.currencyCode || payment.currencyCode,
         paidOn: payment.paidOn || toIsoDate(payment.paidAt || payment.createdAt),
         issuedAt: (payment.paidAt || payment.createdAt).toISOString(),
-        downloadPath: `rent/receipts/${payment.id}/download`,
+        downloadPath: apiPath(`rent/receipts/${payment.id}/download`),
       });
     }
     return pageResult(items, filtered.length, query.page, query.pageSize);
@@ -1027,7 +1061,7 @@ export class RentPortalService {
         originalName: proof.fileOriginalName,
         mimeType: proof.fileMimeType,
         sizeBytes: proof.fileSizeBytes,
-        downloadPath: `rent/payments/${proof.id}/download`,
+        downloadPath: apiPath(`rent/payments/${proof.id}/download`),
       } : null,
       extracted: null,
       submittedBy: person(proof.submittedByUserId, proof.submittedRole),
@@ -1037,7 +1071,7 @@ export class RentPortalService {
       receipt: ledger && proof.status === ProofStatus.APPROVED ? {
         id: ledger.id,
         number: ledger.receiptNumber,
-        downloadPath: `rent/receipts/${ledger.id}/download`,
+        downloadPath: apiPath(`rent/receipts/${ledger.id}/download`),
       } : null,
     };
   }
@@ -1067,7 +1101,7 @@ export class RentPortalService {
         originalName: payment.fileOriginalName,
         mimeType: payment.fileMimeType,
         sizeBytes: payment.fileSizeBytes,
-        downloadPath: `rent/payments/${payment.id}/download`,
+        downloadPath: apiPath(`rent/payments/${payment.id}/download`),
       } : null,
       extracted: null,
       submittedBy: person(payment.createdByUserId, payment.submittedRole),
@@ -1077,7 +1111,7 @@ export class RentPortalService {
       receipt: approved ? {
         id: payment.id,
         number: payment.receiptNumber,
-        downloadPath: `rent/receipts/${payment.id}/download`,
+        downloadPath: apiPath(`rent/receipts/${payment.id}/download`),
       } : null,
     };
   }

@@ -4,6 +4,7 @@ import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { MediaKind, PortalRole, PropertyStatus, PropertyType, RentStatus } from '../../common/enums';
 import { City, Country, Property, PropertyCodeSequence, PropertyMedia, PropertyOwnershipHistory, RentObligation, Tenancy } from '../../database/entities';
 import { AccessService } from '../access/access.service';
+import { RentService } from '../rent/rent.service';
 import { canReadProperty, hasPermission } from '../access/access.policy';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
@@ -23,6 +24,7 @@ export class PropertiesService {
     private readonly access: AccessService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    private readonly rent: RentService,
   ) {}
 
   async create(userId: string, role: PortalRole | null, input: {
@@ -130,6 +132,7 @@ export class PropertiesService {
         : actor.ownedPropertyIds;
     if (!ids.length) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };
     if (query.rentStatus) {
+      await this.rent.refreshOpenForProperties(ids);
       const statuses = query.rentStatus.split(',').map((item) => item.trim()).filter((item): item is RentStatus =>
         Object.values(RentStatus).includes(item as RentStatus));
       if (!statuses.length) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AssignmentSide, AssignmentStatus, PortalRole, TenancyStatus } from '../../common/enums';
 import { APP_PERMISSION_GRANTS } from '../access/access.policy';
 import { MailService } from '../notifications/mail.service';
@@ -233,9 +233,12 @@ export class ManagersService {
     const allowedIds = new Set(owned.map((row) => row.id));
     if (query.assignmentId && !allowedIds.has(query.assignmentId)) return { items: [], total: 0, limit, offset };
     const assignmentIds = query.assignmentId ? [query.assignmentId] : [...allowedIds];
-    if (!assignmentIds.length) return { items: [], total: 0, limit, offset };
-    const links = await this.links.find({ where: { assignmentId: In(assignmentIds) } });
-    let propertyIds = [...new Set(links.map((link) => link.propertyId))];
+    const links = assignmentIds.length ? await this.links.find({ where: { assignmentId: In(assignmentIds) } }) : [];
+    const ownPropertyIds = role === PortalRole.OWNER
+      ? (await this.properties.find({ where: { ownerUserId: userId, archivedAt: IsNull() } })).map((property) => property.id)
+      : (await this.tenancies.find({ where: { tenantUserId: userId } })).map((tenancy) => tenancy.propertyId);
+    let propertyIds = [...new Set([...links.map((link) => link.propertyId), ...ownPropertyIds])];
+    if (!assignmentIds.length && !propertyIds.length) return { items: [], total: 0, limit, offset };
     if (query.propertyId) {
       if (!propertyIds.includes(query.propertyId)) return { items: [], total: 0, limit, offset };
       propertyIds = [query.propertyId];
