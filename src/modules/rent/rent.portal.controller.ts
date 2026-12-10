@@ -86,6 +86,12 @@ class RejectDto {
   @IsString() @MaxLength(200) reason: string;
 }
 
+class PaymentQuery extends PageQueryDto {
+  @IsOptional() @IsUUID() propertyId?: string;
+  @IsOptional() @IsUUID() tenancyId?: string;
+  @IsOptional() @IsString() status?: string;
+}
+
 class ReceiptQuery extends PageQueryDto {
   @IsOptional() @IsUUID() tenancyId?: string;
   @IsOptional() @IsDateString() from?: string;
@@ -182,6 +188,11 @@ export class RentPortalController {
   @UseInterceptors(FileInterceptor('file'))
   async extract(@UploadedFile() file: Express.Multer.File) {
     return new ResponseDto('Receipt read', await this.portal.extract(file));
+  }
+
+  @Get('rent/payments')
+  async payments(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Query() query: PaymentQuery) {
+    return new ResponseDto('Rent payments', await this.portal.listPayments(user.id, role, query));
   }
 
   @Get('rent/payments/:id/download')

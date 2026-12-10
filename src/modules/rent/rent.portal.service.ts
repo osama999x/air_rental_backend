@@ -631,6 +631,50 @@ export class RentPortalService {
     return { id: proof.id, withdrawn: true };
   }
 
+  async listPayments(userId: string, role: PortalRole | null, query: {
+    propertyId?: string;
+    tenancyId?: string;
+    status?: string;
+    page: number;
+    pageSize: number;
+  }) {
+    const tenancies = await this.scoped(userId, role, query.tenancyId, query.propertyId);
+    const tenancyIds = tenancies.map((tenancy) => tenancy.id);
+    if (!tenancyIds.length) return pageResult([], 0, query.page, query.pageSize);
+    const records = await this.obligations.find({ where: { tenancyId: In(tenancyIds) } });
+    const recordIds = records.map((record) => record.id);
+    if (!recordIds.length) return pageResult([], 0, query.page, query.pageSize);
+    const wanted = new Set((query.status || '').split(',').map((item) => item.trim()).filter(Boolean));
+    const proofs = await this.proofs.find({ where: { obligationId: In(recordIds) } });
+    const ledger = await this.payments.find({ where: { obligationId: In(recordIds) } });
+    const rows: Array<{ at: number; proof?: RentPaymentProof; payment?: RentPayment; record: RentObligation }> = [];
+    for (const proof of proofs) {
+      if (wanted.size && !wanted.has(proof.status)) continue;
+      const record = records.find((item) => item.id === proof.obligationId);
+      if (record) rows.push({ at: new Date(proof.createdAt).getTime(), proof, record });
+    }
+    for (const payment of ledger) {
+      if (payment.method === 'PROOF' || payment.idempotencyKey?.startsWith('proof:')) continue;
+      const status = payment.status === LedgerStatus.CONFIRMED
+        ? 'APPROVED'
+        : payment.status === LedgerStatus.REJECTED
+          ? 'REJECTED'
+          : 'SUBMITTED';
+      if (wanted.size && !wanted.has(status)) continue;
+      const record = records.find((item) => item.id === payment.obligationId);
+      if (record) rows.push({ at: new Date(payment.createdAt).getTime(), payment, record });
+    }
+    rows.sort((left, right) => right.at - left.at);
+    const pageRows = rows.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
+    const items = [];
+    for (const row of pageRows) {
+      items.push(row.proof
+        ? await this.presentProof(row.proof, row.record)
+        : await this.presentLedger(row.payment as RentPayment, row.record));
+    }
+    return pageResult(items, rows.length, query.page, query.pageSize);
+  }
+
   async receipts(userId: string, role: PortalRole | null, query: { tenancyId?: string; from?: string; to?: string; page: number; pageSize: number }) {
     const tenancies = await this.scoped(userId, role, query.tenancyId);
     const ids = tenancies.map((tenancy) => tenancy.id);
