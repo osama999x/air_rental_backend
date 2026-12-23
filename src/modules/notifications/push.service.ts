@@ -51,9 +51,16 @@ export class PushService implements OnModuleInit {
       });
       return true;
     } catch (error) {
-      const failure = error as { code?: string; errorInfo?: { code?: string } };
-      const code = String(failure?.code || failure?.errorInfo?.code || '');
-      if (code === 'messaging/registration-token-not-registered') {
+      const failure = error as { code?: string; errorInfo?: { code?: string }; message?: string };
+      const code = String(failure?.code || failure?.errorInfo?.code || '').toLowerCase();
+      const message = String(failure?.message || '').toUpperCase();
+      const staleToken =
+        code.includes('registration-token-not-registered') ||
+        code.includes('invalid-registration-token') ||
+        code.includes('invalid-argument') ||
+        message.includes('UNREGISTERED') ||
+        message.includes('INVALID_ARGUMENT');
+      if (staleToken) {
         await this.devices.delete({ token: input.token });
       }
       return false;
