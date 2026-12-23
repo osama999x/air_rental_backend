@@ -1,20 +1,22 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { dirname, join, resolve } from 'path';
-import type { ServiceAccount } from 'firebase-admin/app';
 
 const PROJECT_ID = 'air-rental-7d00c';
 const FILE_PATTERN = /firebase-adminsdk.*\.json$/i;
 
-type ServiceAccountFile = ServiceAccount & {
+export type FirebaseServiceAccount = {
   type?: string;
   project_id?: string;
+  projectId?: string;
   private_key?: string;
+  privateKey?: string;
   client_email?: string;
+  clientEmail?: string;
 };
 
-function readAccount(filePath: string): ServiceAccount | null {
+function readAccount(filePath: string): FirebaseServiceAccount | null {
   try {
-    const account = JSON.parse(readFileSync(filePath, 'utf8')) as ServiceAccountFile;
+    const account = JSON.parse(readFileSync(filePath, 'utf8')) as FirebaseServiceAccount;
     if (account?.type !== 'service_account') return null;
     if (account.project_id && account.project_id !== PROJECT_ID) return null;
     if (!account.privateKey && !account.private_key) return null;
@@ -42,7 +44,7 @@ function searchDirs(): string[] {
   return [...dirs];
 }
 
-export function loadFirebaseServiceAccount(): ServiceAccount | null {
+export function loadFirebaseServiceAccount(): FirebaseServiceAccount | null {
   const configured = process.env.FIREBASE_SERVICE_ACCOUNT_PATH?.trim();
   if (configured && existsSync(configured)) {
     const account = readAccount(configured);
