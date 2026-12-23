@@ -46,6 +46,7 @@ import { MailService } from '../notifications/mail.service';
 import { StorageService } from '../storage/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { IdentityDocumentsService } from '../users/identity-documents.service';
+import { ChatsService } from '../chat/chats.service';
 import { ConfigService } from '@nestjs/config';
 import { VerificationStatus } from '../../common/enums';
 
@@ -73,6 +74,7 @@ export class TenanciesService implements OnModuleInit {
     private readonly auth: AuthService,
     private readonly identity: IdentityDocumentsService,
     private readonly rent: RentService,
+    private readonly chats: ChatsService,
   ) {}
 
   onModuleInit() {
@@ -563,6 +565,7 @@ export class TenanciesService implements OnModuleInit {
         }));
       }
     });
+    await this.chats.syncTenancy(invitation.tenancyId);
     await this.auth.grantRole(user, PortalRole.TENANT);
     await this.audit.record({
       actorUserId: user.id,

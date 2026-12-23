@@ -34,6 +34,8 @@ export class StorageService {
     data?: string;
     fileName?: string;
     required?: boolean;
+    maxBytes?: number;
+    allowed?: Set<string>;
   }): Promise<{ storageKey: string; mimeType: string; originalName: string; size: number } | null> {
     let buffer: Buffer | undefined;
     let mimeType = '';
@@ -57,7 +59,13 @@ export class StorageService {
       throw new BadRequestException('Choose a file');
     }
     try {
-      assertAllowedUpload(mimeType, buffer.length, uploadLimitBytes(this.config));
+      if (options.allowed) {
+        if (!options.allowed.has(mimeType)) throw new Error(`Unsupported file type: ${mimeType}`);
+        const limit = options.maxBytes ?? uploadLimitBytes(this.config);
+        if (buffer.length <= 0 || buffer.length > limit) throw new Error('File size is outside the allowed limit');
+      } else {
+        assertAllowedUpload(mimeType, buffer.length, options.maxBytes ?? uploadLimitBytes(this.config));
+      }
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : 'Unsupported file type');
     }

@@ -4,6 +4,7 @@ import { City, InsurancePolicy, Invitation, OwnerProfile, Property, PropertyMedi
 import { AuthModule } from '../auth/auth.module';
 import { RentModule } from '../rent/rent.module';
 import { UsersModule } from '../users/users.module';
+import { ChatModule } from '../chat/chat.module';
 import { TenanciesController } from './tenancies.controller';
 import { TenanciesService } from './tenancies.service';
 
@@ -13,6 +14,7 @@ import { TenanciesService } from './tenancies.service';
     AuthModule,
     RentModule,
     UsersModule,
+    ChatModule,
   ],
   controllers: [TenanciesController],
   providers: [TenanciesService],

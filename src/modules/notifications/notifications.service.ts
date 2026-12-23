@@ -2,15 +2,24 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
-  DeviceSession,
+  ChatThread,
   Notification,
   NotificationDelivery,
   NotificationPreference,
+  Property,
+  PushDevice,
+  RentObligation,
+  Tenancy,
+  User,
 } from '../../database/entities';
+import { TenancyStatus } from '../../common/enums';
 import { JobsService } from '../jobs/jobs.service';
 import { MailService } from './mail.service';
 import { buildDedupeKey, shouldCreateNotification } from './notification.rules';
 import { IsNull } from 'typeorm';
+import { ChatPresence } from './chat.presence';
+import { PushService } from './push.service';
+import { pushCopy } from './push.copy';
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -20,9 +29,16 @@ export class NotificationsService implements OnModuleInit {
     private readonly preferences: Repository<NotificationPreference>,
     @InjectRepository(NotificationDelivery)
     private readonly deliveries: Repository<NotificationDelivery>,
-    @InjectRepository(DeviceSession) private readonly devices: Repository<DeviceSession>,
+    @InjectRepository(PushDevice) private readonly pushDevices: Repository<PushDevice>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(ChatThread) private readonly threads: Repository<ChatThread>,
+    @InjectRepository(Tenancy) private readonly tenancies: Repository<Tenancy>,
+    @InjectRepository(Property) private readonly properties: Repository<Property>,
+    @InjectRepository(RentObligation) private readonly obligations: Repository<RentObligation>,
     private readonly jobs: JobsService,
     private readonly mail: MailService,
+    private readonly push: PushService,
+    private readonly presence: ChatPresence,
   ) {}
 
   onModuleInit() {
@@ -84,14 +100,70 @@ export class NotificationsService implements OnModuleInit {
     } else if (!this.mail.configured()) {
       await this.markChannel(notification.id, 'EMAIL', 'SKIPPED', 'EMAIL_NOT_CONFIGURED');
     }
-    const pushToken = await this.devices.findOne({
-      where: { userId: notification.userId, revokedAt: IsNull() },
-    });
-    if (!pushToken?.pushToken || (preference && !preference.pushEnabled)) {
-      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'PUSH_NOT_CONFIGURED');
-    } else {
-      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'PUSH_PROVIDER_NOT_CONFIGURED');
+    if (preference && !preference.pushEnabled) {
+      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'disabled');
+      return;
     }
+    if (await this.pushBlocked(notification)) {
+      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'inactive');
+      return;
+    }
+    const stored = notification.data || {};
+    if (notification.type === 'chat.message' && stored.chatId && this.presence.inRoom(stored.chatId, notification.userId)) {
+      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'in_chat');
+      return;
+    }
+    const devices = await this.pushDevices.find({ where: { userId: notification.userId } });
+    if (!devices.length) {
+      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'PUSH_NOT_CONFIGURED');
+      return;
+    }
+    if (!this.push.configured()) {
+      await this.markChannel(notification.id, 'PUSH', 'SKIPPED', 'PUSH_PROVIDER_NOT_CONFIGURED');
+      return;
+    }
+    const user = await this.users.findOne({ where: { id: notification.userId } });
+    const copy = pushCopy(user?.preferredLanguage, notification.type, notification.title, notification.body);
+    const data: Record<string, string> = { type: notification.type, notificationId: notification.id };
+    if (stored.chatId) data.chatId = String(stored.chatId);
+    if (stored.messageId) data.messageId = String(stored.messageId);
+    if (stored.rentRecordId) data.rentRecordId = String(stored.rentRecordId);
+    const collapseKey = notification.type === 'chat.message' && stored.chatId ? String(stored.chatId) : undefined;
+    let sent = 0;
+    for (const device of devices) {
+      const ok = await this.push.send({
+        token: device.token,
+        title: copy.title,
+        body: copy.body,
+        data,
+        collapseKey,
+      });
+      if (ok) sent += 1;
+    }
+    await this.markChannel(notification.id, 'PUSH', sent ? 'DELIVERED' : 'FAILED', sent ? String(sent) : 'FCM_SEND_FAILED');
+  }
+
+  private async pushBlocked(notification: Notification) {
+    const stored = notification.data || {};
+    let tenancyId = stored.tenancyId ? String(stored.tenancyId) : '';
+    let propertyId = stored.propertyId ? String(stored.propertyId) : '';
+    if (!tenancyId && stored.chatId) {
+      const thread = await this.threads.findOne({ where: { id: String(stored.chatId) } });
+      tenancyId = thread?.tenancyId || '';
+    }
+    if (!tenancyId && stored.rentRecordId) {
+      const row = await this.obligations.findOne({ where: { id: String(stored.rentRecordId) } });
+      tenancyId = row?.tenancyId || '';
+      propertyId = propertyId || row?.propertyId || '';
+    }
+    if (tenancyId) {
+      const tenancy = await this.tenancies.findOne({ where: { id: tenancyId } });
+      if (tenancy && (tenancy.status === TenancyStatus.TERMINATED || tenancy.status === TenancyStatus.COMPLETED)) return true;
+      propertyId = propertyId || tenancy?.propertyId || '';
+    }
+    if (!propertyId) return false;
+    const property = await this.properties.findOne({ where: { id: propertyId } });
+    return Boolean(property?.archivedAt);
   }
 
   async list(userId: string, page: number, pageSize: number) {

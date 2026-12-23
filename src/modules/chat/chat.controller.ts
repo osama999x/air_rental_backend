@@ -53,6 +53,11 @@ export class ChatController {
     return new ResponseDto('Message sent', await this.chat.send(user.id, threadId, dto.body, file, dto.data, dto.fileName));
   }
 
+  @Get('messages/:id/attachment')
+  attachment(@CurrentUser() user: User, @Param('id') id: string) {
+    return this.chat.attachment(user.id, id);
+  }
+
   @Post('messages/:id/read')
   async read(@CurrentUser() user: User, @Param('id') id: string) {
     return new ResponseDto('Read receipt stored', await this.chat.markRead(user.id, id));

@@ -38,6 +38,12 @@ export class ChatMessage extends CreatedEntity {
   @Column({ type: 'text', nullable: true })
   body?: string | null;
 
+  @Column({ type: 'varchar', length: 80, nullable: true })
+  clientId?: string | null;
+
+  @Column({ type: 'varchar', length: 16, default: 'TEXT' })
+  messageType: string;
+
   @Column({ type: 'timestamptz', nullable: true })
   editedAt?: Date | null;
 
@@ -59,6 +65,23 @@ export class ChatAttachment extends CreatedEntity {
 
   @Column({ type: 'varchar', length: 180, nullable: true })
   originalName?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  sizeBytes?: number | null;
+}
+
+@Entity('push_devices')
+export class PushDevice extends BaseEntity {
+  @Index({ unique: true })
+  @Column({ type: 'text' })
+  token: string;
+
+  @Index()
+  @Column({ type: 'uuid' })
+  userId: string;
+
+  @Column({ type: 'varchar', length: 16 })
+  platform: string;
 }
 
 @Entity('message_read_receipts')

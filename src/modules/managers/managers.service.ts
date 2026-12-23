@@ -17,6 +17,7 @@ import {
 import { AccessService } from '../access/access.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ChatsService } from '../chat/chats.service';
 import { normalizeEmail } from '../../common/utils/email.util';
 
 @Injectable()
@@ -35,6 +36,7 @@ export class ManagersService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
+    private readonly chats: ChatsService,
   ) {}
 
   private readonly appPermissions = Object.keys(APP_PERMISSION_GRANTS);
@@ -105,6 +107,7 @@ export class ManagersService {
     if (!input.propertyIds.length) throw new BadRequestException('Select at least one property');
     await this.assertProperties(userId, role, input.propertyIds);
     assignment.permissions = input.permissions;
+    const previous = await this.links.find({ where: { assignmentId } });
     await this.dataSource.transaction(async (managerDb) => {
       await managerDb.save(assignment);
       await managerDb.delete(ManagerAssignmentProperty, { assignmentId });
@@ -112,6 +115,7 @@ export class ManagersService {
         await managerDb.save(managerDb.create(ManagerAssignmentProperty, { assignmentId, propertyId }));
       }
     });
+    await this.chats.syncProperties([...previous.map((link) => link.propertyId), ...input.propertyIds]);
     await this.audit.record({
       actorUserId: userId,
       actorType: 'USER',
@@ -156,6 +160,7 @@ export class ManagersService {
       dedupeParts: [assignment.id, accept ? 'accepted' : 'declined'],
     });
     const links = await this.links.find({ where: { assignmentId } });
+    if (accept) await this.chats.syncProperties(links.map((link) => link.propertyId));
     await this.audit.record({
       actorUserId: userId,
       actorType: 'USER',
@@ -175,6 +180,7 @@ export class ManagersService {
     assignment.endsAt = new Date();
     await this.assignments.save(assignment);
     const links = await this.links.find({ where: { assignmentId } });
+    await this.chats.syncProperties(links.map((link) => link.propertyId));
     await this.audit.record({
       actorUserId: userId,
       actorType: 'USER',

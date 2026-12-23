@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../storage/storage.service';
 import { canAccessThread } from '../access/access.policy';
+import { ChatsService } from './chats.service';
 
 @Injectable()
 export class ChatService {
@@ -24,6 +25,7 @@ export class ChatService {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    private readonly chats: ChatsService,
   ) {}
 
   async assertMember(userId: string, threadId: string) {
@@ -43,27 +45,55 @@ export class ChatService {
 
   async listMessages(userId: string, threadId: string, page = 1, pageSize = 30) {
     await this.assertMember(userId, threadId);
-    const [items, total] = await this.messages.findAndCount({
+    const [rows, total] = await this.messages.findAndCount({
       where: { threadId },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * pageSize,
       take: pageSize,
     });
+    const items = [];
+    for (const row of rows) {
+      const file = await this.attachments.findOne({ where: { messageId: row.id } });
+      items.push({
+        ...row,
+        attachment: file
+          ? { originalName: file.originalName, mimeType: file.mimeType, sizeBytes: file.sizeBytes ?? null }
+          : null,
+      });
+    }
     return { items, total, page, pageSize };
+  }
+
+  async attachment(userId: string, messageId: string) {
+    const message = await this.messages.findOne({ where: { id: messageId } });
+    if (!message || message.deletedAt) throw new NotFoundException('Attachment was not found');
+    await this.assertMember(userId, message.threadId);
+    const file = await this.attachments.findOne({ where: { messageId } });
+    if (!file) throw new NotFoundException('Attachment was not found');
+    return this.storage.deliver(file.storageKey, file.mimeType, file.originalName || 'attachment', true);
   }
 
   async send(userId: string, threadId: string, body?: string, file?: Express.Multer.File, data?: string, fileName?: string) {
     const members = await this.assertMember(userId, threadId);
     if (!body && !file && !data) throw new ForbiddenException('A message or attachment is required');
-    const message = await this.messages.save(this.messages.create({ threadId, senderUserId: userId, body }));
+    const message = await this.messages.save(this.messages.create({
+      threadId,
+      senderUserId: userId,
+      body,
+      messageType: file || data ? 'FILE' : 'TEXT',
+    }));
     if (file || data) {
       const stored = await this.storage.keep({ file, data, fileName, required: false });
       if (stored) {
+        const kind = stored.mimeType.startsWith('image/') ? 'IMAGE' : stored.mimeType.startsWith('video/') ? 'VIDEO' : 'FILE';
+        message.messageType = kind;
+        await this.messages.save(message);
         await this.attachments.save(this.attachments.create({
           messageId: message.id,
           storageKey: stored.storageKey,
           mimeType: stored.mimeType,
           originalName: stored.originalName,
+          sizeBytes: stored.size,
         }));
       }
     }
@@ -73,9 +103,11 @@ export class ChatService {
         type: 'chat.message',
         title: 'New tenancy message',
         body: body || 'A new attachment was shared.',
+        data: { chatId: threadId, messageId: message.id },
         dedupeParts: ['message', message.id, member.userId],
       });
     }
+    await this.chats.broadcast(message.id);
     return message;
   }
 

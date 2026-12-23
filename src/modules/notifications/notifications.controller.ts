@@ -38,6 +38,8 @@ export class NotificationsController {
         readAt: item.readAt ?? null,
         rentRecordId: item.data?.rentRecordId ?? null,
         paymentId: item.data?.paymentId ?? null,
+        chatId: item.data?.chatId ?? null,
+        messageId: item.data?.messageId ?? null,
       })),
     });
   }

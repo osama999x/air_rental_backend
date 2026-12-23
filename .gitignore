@@ -50,6 +50,10 @@ lerna-debug.log*
 # private uploads
 /storage
 
+# Firebase service account
+air-rental-7d00c-firebase-adminsdk-fbsvc-05bbc41a7c.json
+*-firebase-adminsdk-*.json
+
 # Runtime data
 pids
 *.pid
