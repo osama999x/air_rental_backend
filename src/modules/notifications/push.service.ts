@@ -1,11 +1,10 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { existsSync, readFileSync } from 'fs';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { Repository } from 'typeorm';
 import { PushDevice } from '../../database/entities';
+import { loadFirebaseServiceAccount } from './firebase-account';
 
 @Injectable()
 export class PushService implements OnModuleInit {
@@ -13,18 +12,16 @@ export class PushService implements OnModuleInit {
   private ready = false;
 
   constructor(
-    private readonly config: ConfigService,
     @InjectRepository(PushDevice) private readonly devices: Repository<PushDevice>,
   ) {}
 
   onModuleInit() {
-    const path = this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_PATH') || process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
-    if (!path || !existsSync(path)) {
-      this.logger.warn('Firebase service account path is not configured');
+    const account = loadFirebaseServiceAccount();
+    if (!account) {
+      this.logger.warn('Firebase service account file was not found');
       return;
     }
     try {
-      const account = JSON.parse(readFileSync(path, 'utf8'));
       if (!getApps().length) initializeApp({ credential: cert(account) });
       this.ready = true;
     } catch {
