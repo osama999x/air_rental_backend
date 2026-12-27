@@ -14,7 +14,7 @@ async function bootstrap() {
   const port = config.get<number>('PORT') || 3000;
   await app.listen(port);
   const logger = new Logger('Bootstrap');
-  logger.log(`Air Rental API listening on http://localhost:${port}`);
+  logger.log(`Rentencil API listening on http://localhost:${port}`);
   logger.log(`Health check: http://localhost:${port}/api/v1/health`);
   if (swagger) logger.log(`Swagger: http://localhost:${port}/api-docs`);
 }

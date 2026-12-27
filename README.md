@@ -1,6 +1,6 @@
-# Air Rental API
+# Rentencil API
 
-NestJS and TypeORM API for the Air Rental property and tenancy platform. Owner, tenant, manager, and internal admin clients use the same business rules. Admin routes live under `/api/v1/admin` and use a separate account table.
+NestJS and TypeORM API for the Rentencil property and tenancy platform. Owner, tenant, manager, and internal admin clients use the same business rules. Admin routes live under `/api/v1/admin` and use a separate account table.
 
 The existing project already used NestJS, TypeORM, and MySQL, so this backend stays on that stack. Prisma and PostgreSQL were not added as a second data layer.
 

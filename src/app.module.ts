@@ -86,7 +86,7 @@ const ENV = process.env.NODE_ENV;
               }
             : { jsonTransport: true },
           defaults: {
-            from: `"Air Rental" <${config.get<string>('mail.mailAddress') || 'no-reply@localhost'}>`,
+            from: `"Rentencil" <${config.get<string>('mail.mailAddress') || 'no-reply@localhost'}>`,
           },
         };
       },

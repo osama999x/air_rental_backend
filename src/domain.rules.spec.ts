@@ -43,7 +43,7 @@ function actor(partial: Partial<Actor>): Actor {
   };
 }
 
-describe('Air Rental business rules', () => {
+describe('Rentencil business rules', () => {
   it('normalizes email and rejects duplicate-equivalent addresses', () => {
     expect(normalizeEmail('  Owner@Example.com ')).toBe('owner@example.com');
   });

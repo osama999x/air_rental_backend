@@ -597,7 +597,7 @@ export class TenanciesService implements OnModuleInit {
     if (email) {
       const result = await this.mail.send(
         email,
-        'Air Rental tenancy invitation',
+        'Rentencil tenancy invitation',
         `You are invited to ${propertyName}. Open ${url}`,
       );
       if (!result.delivered) return { sent: false, reason: result.reason || 'EMAIL_NOT_CONFIGURED' };

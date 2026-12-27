@@ -51,6 +51,6 @@ export function verifyTotp(secret: string, code: string, window = 1): boolean {
   return false;
 }
 
-export function otpauthUrl(secret: string, email: string, issuer = 'Air Rental Admin'): string {
+export function otpauthUrl(secret: string, email: string, issuer = 'Rentencil Admin'): string {
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(email)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&digits=6&period=30`;
 }

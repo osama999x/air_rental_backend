@@ -23,7 +23,7 @@ export class HealthController {
   @Public()
   @Get()
   live() {
-    return new ResponseDto('Air Rental API is running', { status: 'ok' });
+    return new ResponseDto('Rentencil API is running', { status: 'ok' });
   }
 
   @Public()

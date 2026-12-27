@@ -143,7 +143,7 @@ export class RentController {
     if (query.format === 'pdf') {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'attachment; filename="rent-statement.pdf"');
-      const lines = ['Air Rental rent statement', ...flat.map((row) => `${row.period} ${row.amount} paid ${row.paid} ${row.status}`)];
+      const lines = ['Rentencil rent statement', ...flat.map((row) => `${row.period} ${row.amount} paid ${row.paid} ${row.status}`)];
       return toSimplePdf(lines);
     }
     return new ResponseDto('Rent statement', rows);

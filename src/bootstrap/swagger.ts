@@ -28,9 +28,9 @@ export function setupSwagger(
 
   const localServer = `http://localhost:${port}`;
   const builder = new DocumentBuilder()
-    .setTitle('Air Rental API')
+    .setTitle('Rentencil API')
     .setDescription(
-      'Air Rental API for owner, tenant, manager, and internal admin clients. Protected routes need Authorization: Bearer <accessToken>. Portal routes also read X-Portal-Role. If that header is omitted, the account preferred role is used. Public routes and /admin routes use separate authentication.',
+      'Rentencil API for owner, tenant, manager, and internal admin clients. Protected routes need Authorization: Bearer <accessToken>. Portal routes also read X-Portal-Role. If that header is omitted, the account preferred role is used. Public routes and /admin routes use separate authentication.',
     )
     .setVersion(config.get<string>('appConfig.apiVersion') || '1.0')
     .addBearerAuth()

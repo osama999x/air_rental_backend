@@ -3,6 +3,6 @@ import { Injectable } from '@nestjs/common';
 @Injectable()
 export class AppService {
   getHello(): any {
-    return { message: 'Air Rental API' };
+    return { message: 'Rentencil API' };
   }
 }

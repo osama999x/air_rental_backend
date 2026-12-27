@@ -632,10 +632,10 @@ export class AuthService {
     if (recent && Date.now() - new Date(recent.createdAt).getTime() < 60_000) return;
     const code = await this.storeOtp(userId, destination, purpose, OtpChannel.EMAIL);
     const reset = purpose === OtpPurpose.RESET_PASSWORD;
-    const subject = reset ? 'Reset your Air Rental password' : 'Verify your Air Rental email';
+    const subject = reset ? 'Reset your Rentencil password' : 'Verify your Rentencil email';
     const text = reset
       ? `Use this code to choose a new password.\nIt expires in 10 minutes.\n${code}\nIf you did not ask for this email, you can ignore it.`
-      : `Use this code to verify your email and open your account.\nIt expires in 10 minutes.\n${code}\nIf you did not create an Air Rental account, you can ignore this email.`;
+      : `Use this code to verify your email and open your account.\nIt expires in 10 minutes.\n${code}\nIf you did not create a Rentencil account, you can ignore this email.`;
     const sent = await this.mail.send(destination, subject, text, { code });
     if (!sent.delivered) {
       await this.otps.delete({ userId, destination, purpose, codeHash: sha256(code) });

@@ -82,8 +82,8 @@ export class ManagersService {
     });
     await this.mail.send(
       invitedEmail,
-      'Air Rental manager invitation',
-      'You have been invited to manage properties in Air Rental. Open the app and accept the invitation.',
+      'Rentencil manager invitation',
+      'You have been invited to manage properties in Rentencil. Open the app and accept the invitation.',
     );
     await this.audit.record({
       actorUserId: userId,

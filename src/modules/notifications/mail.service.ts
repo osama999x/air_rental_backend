@@ -53,7 +53,7 @@ function renderMessage({ subject, text, code }: { subject: string; text: string;
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:20px;overflow:hidden;">
             <tr>
               <td style="background:#12305c;padding:28px 32px;">
-                <p style="margin:0;font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:12px;font-weight:700;letter-spacing:0.18em;color:#ffffff;">AIR RENTAL</p>
+                <p style="margin:0;font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:18px;font-weight:700;letter-spacing:0;color:#ffffff;">Rentencil</p>
                 <h1 style="margin:14px 0 0;font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:24px;line-height:1.3;font-weight:600;color:#ffffff;">${escapeHtml(subject)}</h1>
               </td>
             </tr>
@@ -65,7 +65,7 @@ function renderMessage({ subject, text, code }: { subject: string; text: string;
             </tr>
             <tr>
               <td style="padding:0 32px 28px;font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.5;color:#6d7f98;">
-                Air Rental · monthly tenancies for homes, shops, and offices
+                Rentencil · Manage | Rent | Grow
               </td>
             </tr>
           </table>

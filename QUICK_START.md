@@ -1,4 +1,4 @@
-# Air Rental API
+# Rentencil API
 
 The current setup instructions are in [README.md](README.md). This file previously described the RishtaNagar matrimonial template and is no longer the source of setup steps.
 

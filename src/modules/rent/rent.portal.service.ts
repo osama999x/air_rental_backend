@@ -729,7 +729,7 @@ export class RentPortalService {
     };
     const number = payment.receiptNumber || this.receiptNumber(payment, payment.paidOn || toIsoDate(payment.createdAt));
     const lines = [
-      'Air Rental receipt',
+      'Rentencil receipt',
       `Receipt ${number}`,
       `Property ${property?.visibleCode || ''} ${property?.name || ''}`,
       `Tenant ${name(tenancy?.tenantUserId)}`,
@@ -925,7 +925,7 @@ export class RentPortalService {
       return {
         type: 'application/pdf',
         filename: 'rent-statement.pdf',
-        body: toSimplePdf(['Air Rental rent statement', ...flat.map((row) => `${row.date} ${row.type} ${row.amount} ${row.balance}`)]),
+        body: toSimplePdf(['Rentencil rent statement', ...flat.map((row) => `${row.date} ${row.type} ${row.amount} ${row.balance}`)]),
       };
     }
     if (format === 'xlsx' || format === 'xls') {

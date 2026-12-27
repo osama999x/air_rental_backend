@@ -9,7 +9,7 @@ async function bootstrap() {
   const jobs = app.get(JobsService);
   const logger = new Logger('Worker');
   jobs.startLoop();
-  logger.log('Air Rental worker is processing scheduled jobs');
+  logger.log('Rentencil worker is processing scheduled jobs');
   app.enableShutdownHooks();
 }
 
