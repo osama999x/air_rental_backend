@@ -2,13 +2,13 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { MediaKind, PortalRole, PropertyStatus, PropertyType, RentStatus } from '../../common/enums';
-import { City, Country, Property, PropertyCodeSequence, PropertyMedia, PropertyOwnershipHistory, RentObligation, Tenancy } from '../../database/entities';
+import { City, Country, Property, PropertyMedia, PropertyOwnershipHistory, RentObligation, Tenancy } from '../../database/entities';
 import { AccessService } from '../access/access.service';
 import { RentService } from '../rent/rent.service';
 import { canReadProperty, hasPermission } from '../access/access.policy';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
-import { allocatePropertyCode } from './property-code';
+import { estimateNextCode, formatVisibleCode, PROPERTY_CODE_SEQUENCE, PROPERTY_CODE_START } from './property-code';
 import { TenancyStatus } from '../../common/enums';
 
 @Injectable()
@@ -59,28 +59,7 @@ export class PropertiesService {
     const country = await this.countries.findOne({ where: { id: input.countryId } });
     if (!country) throw new BadRequestException('Select a valid country. Country is not inferred from coordinates.');
     const created = await this.dataSource.transaction(async (manager) => {
-      const visibleCode = await allocatePropertyCode({
-        lock: async (type) => {
-          let row = await manager.findOne(PropertyCodeSequence, {
-            where: { propertyType: type },
-            lock: { mode: 'pessimistic_write' },
-          });
-          if (!row) {
-            try {
-              row = await manager.save(manager.create(PropertyCodeSequence, { propertyType: type, lastNumber: 0 }));
-            } catch {
-              row = await manager.findOne(PropertyCodeSequence, {
-                where: { propertyType: type },
-                lock: { mode: 'pessimistic_write' },
-              });
-            }
-          }
-          return row?.lastNumber ?? 0;
-        },
-        save: async (type, lastNumber) => {
-          await manager.update(PropertyCodeSequence, { propertyType: type }, { lastNumber });
-        },
-      }, input.propertyType);
+      const visibleCode = await this.allocateVisibleCode(manager);
       const property = await manager.save(manager.create(Property, {
         ...input,
         visibleCode,
@@ -112,6 +91,20 @@ export class PropertiesService {
     return presented;
   }
 
+  async nextCode(userId: string, role: PortalRole | null) {
+    if (role !== PortalRole.OWNER) {
+      throw new BadRequestException('Properties are created from the owner portal');
+    }
+    await this.ensureCodeSchema();
+    const issued = await this.dataSource.query(
+      `SELECT last_value AS "lastValue", is_called AS "isCalled" FROM ${PROPERTY_CODE_SEQUENCE}`,
+    );
+    const lastValue = Number(issued[0]?.lastValue);
+    const isCalled = issued[0]?.isCalled === true || issued[0]?.isCalled === 't';
+    const visibleCode = isCalled ? estimateNextCode(lastValue) : formatVisibleCode(Math.max(lastValue, PROPERTY_CODE_START));
+    return { visibleCode, estimate: true };
+  }
+
   async list(userId: string, role: PortalRole | null, query: {
     countryId?: string;
     cityId?: string;
@@ -123,6 +116,7 @@ export class PropertiesService {
     search?: string;
     rentStatus?: string;
   }) {
+    await this.ensureCodeSchema();
     const actor = await this.access.actor(userId, role);
     if (!role) return { items: [], total: 0, page: query.page, pageSize: query.pageSize, pageCount: 1 };
     let ids = role === PortalRole.TENANT
@@ -149,7 +143,12 @@ export class PropertiesService {
     if (query.propertyType) qb.andWhere('property.propertyType = :propertyType', { propertyType: query.propertyType });
     if (query.status) qb.andWhere('property.status = :status', { status: query.status });
     if (query.organizationId) qb.andWhere('property.organizationId = :organizationId', { organizationId: query.organizationId });
-    if (query.search) qb.andWhere('(property.name LIKE :search OR property.visibleCode LIKE :search)', { search: `%${query.search}%` });
+    if (query.search) {
+      qb.andWhere(
+        '(property.name LIKE :search OR property.visibleCode LIKE :search OR property.legacyVisibleCode LIKE :search)',
+        { search: `%${query.search}%` },
+      );
+    }
     const [items, total] = await qb.orderBy('property.createdAt', 'DESC')
       .skip((query.page - 1) * query.pageSize)
       .take(query.pageSize)
@@ -164,6 +163,7 @@ export class PropertiesService {
   }
 
   async get(userId: string, role: PortalRole | null, id: string) {
+    await this.ensureCodeSchema();
     await this.access.assertProperty(userId, role, id);
     const property = await this.properties.findOne({ where: { id, archivedAt: IsNull() } });
     if (!property) throw new NotFoundException('Property was not found');
@@ -199,6 +199,7 @@ export class PropertiesService {
   async update(userId: string, role: PortalRole | null, id: string, patch: Partial<Property>) {
     await this.access.assertPermission(userId, role, id, 'PROPERTY_MANAGE');
     delete (patch as any).visibleCode;
+    delete (patch as any).legacyVisibleCode;
     delete (patch as any).id;
     delete (patch as any).ownerUserId;
     await this.properties.update({ id }, patch);
@@ -328,6 +329,26 @@ export class PropertiesService {
       downloadPath,
       url: this.storage.publicUrl(downloadPath),
     };
+  }
+
+  private async ensureCodeSchema() {
+    await this.dataSource.query(
+      `CREATE SEQUENCE IF NOT EXISTS ${PROPERTY_CODE_SEQUENCE} START WITH ${PROPERTY_CODE_START} INCREMENT BY 1`,
+    );
+    await this.dataSource.query(
+      `ALTER TABLE properties ADD COLUMN IF NOT EXISTS "legacyVisibleCode" varchar(32)`,
+    );
+  }
+
+  private async allocateVisibleCode(manager: { query: (sql: string) => Promise<Array<{ n: string | number }>> }) {
+    await manager.query(
+      `CREATE SEQUENCE IF NOT EXISTS ${PROPERTY_CODE_SEQUENCE} START WITH ${PROPERTY_CODE_START} INCREMENT BY 1`,
+    );
+    await manager.query(
+      `ALTER TABLE properties ADD COLUMN IF NOT EXISTS "legacyVisibleCode" varchar(32)`,
+    );
+    const rows = await manager.query(`SELECT nextval('${PROPERTY_CODE_SEQUENCE}') AS n`);
+    return formatVisibleCode(Number(rows[0]?.n));
   }
 
   private async withPlaces<T extends { countryId: string; cityId?: string | null }>(items: T[]) {

@@ -1,4 +1,4 @@
-import { AssignmentSide, AssignmentStatus, PortalRole, ProofStatus, PropertyType, ResponsibilityMode } from './common/enums';
+import { AssignmentSide, AssignmentStatus, PortalRole, ProofStatus, ResponsibilityMode } from './common/enums';
 import { addAmounts, compareAmounts, mulAmountByInt } from './common/utils/money.util';
 import { normalizeEmail } from './common/utils/email.util';
 import { totpCode, verifyTotp, generateTotpSecret } from './common/utils/totp.util';
@@ -22,7 +22,7 @@ import { billNotifyTargets } from './modules/bills/bill.rules';
 import { settleDeposit } from './modules/handovers/deposit.rules';
 import { buildDedupeKey, shouldCreateNotification } from './modules/notifications/notification.rules';
 import { applyVerifiedWebhook } from './modules/payments/payment.rules';
-import { allocatePropertyCode } from './modules/properties/property-code';
+import { estimateNextCode, formatVisibleCode, parseVisibleCode } from './modules/properties/property-code';
 import { confirmedIncome, deriveRentStatus, netIncome, proofCountsAsIncome } from './modules/rent/rent.rules';
 import { quoteSubscription } from './modules/subscriptions/subscription.rules';
 import { PaymentIntentStatus } from './common/enums';
@@ -125,24 +125,15 @@ describe('Rentencil business rules', () => {
     expect(canAssignAdminFromPublicApi()).toBe(false);
   });
 
-  it('allocates collision-safe visible property codes', async () => {
-    const numbers = new Map<string, number>();
-    const waiters: Array<() => void> = [];
-    let busy = false;
-    const codes = await Promise.all([1, 2, 3, 4, 5].map(() => allocatePropertyCode({
-      lock: async (type) => {
-        if (busy) await new Promise<void>((resolve) => waiters.push(resolve));
-        busy = true;
-        return numbers.get(type) || 0;
-      },
-      save: async (type, last) => {
-        numbers.set(type, last);
-        busy = false;
-        waiters.shift()?.();
-      },
-    }, PropertyType.APT)));
-    expect(new Set(codes).size).toBe(5);
-    expect(codes.sort()).toEqual(['APT-1', 'APT-2', 'APT-3', 'APT-4', 'APT-5']);
+  it('formats one global visible property sequence from R-1000', () => {
+    expect(formatVisibleCode(1000)).toBe('R-1000');
+    expect(formatVisibleCode(1001)).toBe('R-1001');
+    expect(formatVisibleCode(1002)).toBe('R-1002');
+    expect(parseVisibleCode('R-1001')).toBe(1001);
+    expect(parseVisibleCode('APT-4')).toBeNull();
+    expect(estimateNextCode(null)).toBe('R-1000');
+    expect(estimateNextCode(1000)).toBe('R-1001');
+    expect(estimateNextCode(1001)).toBe('R-1002');
   });
 
   it('keeps unapproved rent proofs out of confirmed income', () => {

@@ -8,6 +8,10 @@ export class Property extends BaseEntity {
   @Column({ type: 'varchar', length: 32 })
   visibleCode: string;
 
+  @Index()
+  @Column({ type: 'varchar', length: 32, nullable: true })
+  legacyVisibleCode?: string | null;
+
   @Column({ type: 'varchar', length: 180 })
   name: string;
 

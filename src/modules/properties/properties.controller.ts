@@ -123,6 +123,12 @@ export class PropertiesController {
     return new ResponseDto('Properties', await this.properties.list(user.id, role, query));
   }
 
+  @Roles(PortalRole.OWNER)
+  @Get('next-code')
+  async nextCode(@CurrentUser() user: User, @ActiveRole() role: PortalRole) {
+    return new ResponseDto('Next property code', await this.properties.nextCode(user.id, role));
+  }
+
   @Get('media/:id/download')
   downloadMedia(@CurrentUser() user: User, @ActiveRole() role: PortalRole, @Param('id') id: string) {
     return this.properties.downloadMedia(user.id, role, id);
