@@ -40,6 +40,8 @@ import { randomDigits, randomToken, sha256 } from '../../common/utils/tokens.uti
 import { addDays } from '../../common/utils/dates.util';
 import { MailService } from '../notifications/mail.service';
 import { AuditService } from '../audit/audit.service';
+import { SmsService } from '../sms/sms.service';
+import { phoneMessage, resolveLanguage } from '../users/phone.messages';
 import { verifyAppleIdentityToken } from './apple.verifier';
 import { resolveActiveRole } from '../access/access.policy';
 
@@ -59,6 +61,7 @@ export class AuthService {
     private readonly jwt: JwtCustomService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly sms: SmsService,
     private readonly audit: AuditService,
   ) {}
 
@@ -598,12 +601,15 @@ export class AuthService {
     if (taken && taken.id !== user.id && taken.phoneVerifiedAt) {
       throw new ConflictException('That phone number is already verified on another account');
     }
-    await this.storeOtp(user.id, destination, OtpPurpose.VERIFY_PHONE, OtpChannel.SMS);
-    const configured = Boolean(this.config.get('SMS_PROVIDER') && this.config.get('SMS_API_KEY'));
+    if (!this.sms.configured()) {
+      return { phone: destination, sent: false, reason: 'SMS_NOT_CONFIGURED' };
+    }
+    const language = resolveLanguage(null, user.preferredLanguage);
+    const delivered = await this.deliverPhoneOtp(user.id, destination, language);
     return {
       phone: destination,
-      sent: false,
-      reason: configured ? 'SMS_PROVIDER_NOT_CONFIGURED' : 'SMS_NOT_CONFIGURED',
+      sent: delivered.sent,
+      reason: delivered.sent ? null : delivered.reason,
     };
   }
 
@@ -614,6 +620,112 @@ export class AuthService {
     user.phoneVerifiedAt = new Date();
     await this.users.save(user);
     return this.publicUser(user);
+  }
+
+  async sendSavedPhoneCode(user: User, acceptLanguage?: string) {
+    const language = resolveLanguage(acceptLanguage, user.preferredLanguage);
+    if (!user.phone?.trim()) {
+      throw new BadRequestException(phoneMessage(language, 'noPhone'));
+    }
+    let destination: string;
+    try {
+      destination = this.normalizePhone(user.phone);
+    } catch {
+      throw new BadRequestException(phoneMessage(language, 'invalidPhone'));
+    }
+    if (user.phoneVerifiedAt) {
+      throw new ConflictException(phoneMessage(language, 'alreadyVerified'));
+    }
+    if (!this.sms.configured()) {
+      throw new ServiceUnavailableException(phoneMessage(language, 'smsNotConfigured'));
+    }
+    const recent = await this.otps.findOne({
+      where: { userId: user.id, destination, purpose: OtpPurpose.VERIFY_PHONE },
+      order: { createdAt: 'DESC' },
+    });
+    if (recent && Date.now() - new Date(recent.createdAt).getTime() < 30_000) {
+      throw new HttpException(
+        { message: phoneMessage(language, 'tooSoon'), retryAfter: 30 },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const delivered = await this.deliverPhoneOtp(user.id, destination, language);
+    if (!delivered.sent) {
+      throw new ServiceUnavailableException(phoneMessage(language, 'smsFailed'));
+    }
+    return {
+      phone: destination,
+      sent: true,
+      expiresIn: 600,
+      resendAfter: 30,
+      message: phoneMessage(language, 'codeSent'),
+    };
+  }
+
+  async verifySavedPhoneCode(user: User, code: string, acceptLanguage?: string) {
+    const language = resolveLanguage(acceptLanguage, user.preferredLanguage);
+    if (!user.phone?.trim()) {
+      throw new BadRequestException(phoneMessage(language, 'noPhone'));
+    }
+    let destination: string;
+    try {
+      destination = this.normalizePhone(user.phone);
+    } catch {
+      throw new BadRequestException(phoneMessage(language, 'invalidPhone'));
+    }
+    await this.matchSavedPhoneOtp(user.id, destination, code, language);
+    user.phone = destination;
+    user.phoneVerifiedAt = new Date();
+    await this.users.save(user);
+    return user;
+  }
+
+  async forgetPhoneChallenges(userId: string) {
+    await this.otps.delete({ userId, purpose: OtpPurpose.VERIFY_PHONE });
+  }
+
+  compactPhone(phone?: string | null) {
+    const compact = String(phone || '')
+      .trim()
+      .replace(/[\s()-]/g, '');
+    return compact || null;
+  }
+
+  private async deliverPhoneOtp(userId: string, destination: string, language: string) {
+    const code = await this.storeOtp(userId, destination, OtpPurpose.VERIFY_PHONE, OtpChannel.SMS);
+    const sent = await this.sms.send(destination, phoneMessage(language, 'smsBody', { code }));
+    if (!sent.delivered) {
+      await this.otps.delete({ userId, destination, purpose: OtpPurpose.VERIFY_PHONE, codeHash: sha256(code) });
+      return { sent: false, reason: sent.reason || 'SMS_NOT_CONFIGURED' };
+    }
+    return { sent: true, reason: null };
+  }
+
+  private async matchSavedPhoneOtp(userId: string, destination: string, code: string, language: string) {
+    const challenge = await this.otps
+      .createQueryBuilder('otp')
+      .addSelect('otp.codeHash')
+      .where('otp.userId = :userId AND otp.destination = :destination AND otp.purpose = :purpose', {
+        userId,
+        destination,
+        purpose: OtpPurpose.VERIFY_PHONE,
+      })
+      .andWhere('otp.consumedAt IS NULL')
+      .orderBy('otp.createdAt', 'DESC')
+      .getOne();
+    if (!challenge || challenge.expiresAt < new Date()) {
+      throw new BadRequestException(phoneMessage(language, 'invalidCode'));
+    }
+    if (challenge.attempts >= 5) {
+      throw new HttpException(phoneMessage(language, 'tooManyAttempts'), HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (challenge.codeHash !== sha256(code)) {
+      challenge.attempts += 1;
+      await this.otps.save(challenge);
+      throw new BadRequestException(phoneMessage(language, 'invalidCode'));
+    }
+    challenge.consumedAt = new Date();
+    await this.otps.save(challenge);
   }
 
   private normalizePhone(phone: string) {

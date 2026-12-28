@@ -54,10 +54,24 @@ export class UsersService {
     const account = defined({
       firstName: patch.firstName,
       lastName: patch.lastName,
-      phone: patch.phone,
       preferredLanguage: patch.preferredLanguage,
       timezone: patch.timezone,
-    });
+    }) as {
+      firstName?: string;
+      lastName?: string;
+      phone?: string | null;
+      phoneVerifiedAt?: Date | null;
+      preferredLanguage?: string;
+      timezone?: string;
+    };
+    if (patch.phone !== undefined) {
+      const nextPhone = patch.phone.trim() || null;
+      account.phone = nextPhone;
+      if (this.auth.compactPhone(user.phone) !== this.auth.compactPhone(nextPhone)) {
+        account.phoneVerifiedAt = null;
+        await this.auth.forgetPhoneChallenges(userId);
+      }
+    }
     if (Object.keys(account).length) await this.users.update({ id: userId }, account);
     if (file || patch.data?.trim()) await this.replaceAvatar(user, file, patch.data, patch.fileName);
     await this.editRoleProfile(user, role, patch);

@@ -33,7 +33,7 @@ export function configureApp(
         : devOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Portal-Role', 'X-Request-Id', 'Idempotency-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept-Language', 'X-Portal-Role', 'X-Request-Id', 'Idempotency-Key'],
   });
   app.use((req, res, next) => {
     const request = req as typeof req & { id?: string };

@@ -43,6 +43,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { JobsService } from '../jobs/jobs.service';
 import { MailService } from '../notifications/mail.service';
+import { SmsService } from '../sms/sms.service';
 import { StorageService } from '../storage/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { IdentityDocumentsService } from '../users/identity-documents.service';
@@ -70,6 +71,7 @@ export class TenanciesService implements OnModuleInit {
     private readonly jobs: JobsService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly sms: SmsService,
     private readonly storage: StorageService,
     private readonly auth: AuthService,
     private readonly identity: IdentityDocumentsService,
@@ -603,7 +605,14 @@ export class TenanciesService implements OnModuleInit {
       if (!result.delivered) return { sent: false, reason: result.reason || 'EMAIL_NOT_CONFIGURED' };
       return { sent: true, reason: null };
     }
-    if (phone) return { sent: false, reason: 'SMS_NOT_CONFIGURED' };
+    if (phone) {
+      const sent = await this.sms.send(
+        phone,
+        `You are invited to ${propertyName}. Open ${url}`,
+      );
+      if (!sent.delivered) return { sent: false, reason: sent.reason || 'SMS_NOT_CONFIGURED' };
+      return { sent: true, reason: null };
+    }
     return { sent: false, reason: 'OWNER_SHARES_LINK' };
   }
 

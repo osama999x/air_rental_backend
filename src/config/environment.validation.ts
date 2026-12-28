@@ -58,6 +58,12 @@ export default Joi.object({
   FCM_SERVER_KEY: Joi.string().allow('').optional(),
   SMS_PROVIDER: Joi.string().allow('').optional(),
   SMS_API_KEY: Joi.string().allow('').optional(),
+  SMS_ACCOUNT_SID: Joi.string().allow('').optional(),
+  SMS_AUTH_TOKEN: Joi.string().allow('').optional(),
+  SMS_FROM: Joi.string().allow('').optional(),
+  SMS_API_URL: Joi.string().allow('').optional(),
+  SMS_API_METHOD: Joi.string().allow('').optional(),
+  SMS_API_BODY: Joi.string().allow('').optional(),
 
   ADMIN_EMAIL: Joi.string().allow('').optional(),
   ADMIN_PASSWORD: Joi.string().allow('').optional(),

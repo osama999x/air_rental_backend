@@ -18,6 +18,7 @@ import { StorageModule } from './modules/storage/storage.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { SmsModule } from './modules/sms/sms.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { GeoModule } from './modules/geo/geo.module';
@@ -97,6 +98,7 @@ const ENV = process.env.NODE_ENV;
     AuditModule,
     JobsModule,
     NotificationsModule,
+    SmsModule,
     AccessModule,
     AuthModule,
     UsersModule,

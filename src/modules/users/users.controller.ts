@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Headers, Patch, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -83,6 +83,10 @@ class RoleDto {
   role: PortalRole;
 }
 
+class VerifySavedPhoneDto {
+  @IsString() @Length(6, 6) code: string;
+}
+
 @ApiTags('Users')
 @ApiBearerAuth()
 @Controller('users')
@@ -111,6 +115,22 @@ export class UsersController {
 
   @Get('me')
   async me(@CurrentUser() user: User) {
+    return new ResponseDto('Profile', await this.users.me(user.id));
+  }
+
+  @Post('me/phone/send-code')
+  async sendPhoneCode(@CurrentUser() user: User, @Headers('accept-language') language?: string) {
+    const sent = await this.auth.sendSavedPhoneCode(user, language);
+    return new ResponseDto(sent.message, sent);
+  }
+
+  @Post('me/phone/verify')
+  async verifyPhone(
+    @CurrentUser() user: User,
+    @Body() dto: VerifySavedPhoneDto,
+    @Headers('accept-language') language?: string,
+  ) {
+    await this.auth.verifySavedPhoneCode(user, dto.code, language);
     return new ResponseDto('Profile', await this.users.me(user.id));
   }
 
