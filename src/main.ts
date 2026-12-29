@@ -4,9 +4,11 @@ import { Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { configureApp } from './bootstrap/configure-app';
 import { setupSwagger } from './bootstrap/swagger';
+import { preparePhoneUniqueness } from './database/prepare-phone-uniqueness';
 import { RedisService } from './modules/redis/redis.service';
 
 async function bootstrap() {
+  await preparePhoneUniqueness();
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
   configureApp(app, config, app.get(RedisService));

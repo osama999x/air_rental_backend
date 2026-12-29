@@ -8,6 +8,7 @@ import { PasswordHashUtil } from '../common/utils/password-hash.util';
 import { normalizeEmail } from '../common/utils/email.util';
 import { AdminAccount, AdminRole, AdminRoleAssignment } from './entities';
 import { AppModule } from '../app.module';
+import { preparePhoneUniqueness } from './prepare-phone-uniqueness';
 
 async function bootstrap() {
   const logger = new Logger('AdminBootstrap');
@@ -19,6 +20,7 @@ async function bootstrap() {
   if (process.env.NODE_ENV === 'production' && process.env.ADMIN_BOOTSTRAP_CONFIRM !== 'yes') {
     throw new Error('Refusing to bootstrap an admin in production without ADMIN_BOOTSTRAP_CONFIRM=yes');
   }
+  await preparePhoneUniqueness();
   const app = await NestFactory.createApplicationContext(AppModule);
   const admins = app.get<Repository<AdminAccount>>(getRepositoryToken(AdminAccount));
   const roles = app.get<Repository<AdminRole>>(getRepositoryToken(AdminRole));
