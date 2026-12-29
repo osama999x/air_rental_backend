@@ -65,9 +65,10 @@ export class UsersService {
       timezone?: string;
     };
     if (patch.phone !== undefined) {
-      const nextPhone = patch.phone.trim() || null;
+      const nextPhone = this.auth.compactPhone(patch.phone);
+      if (nextPhone) await this.auth.assertPhoneAvailable(nextPhone, userId);
       account.phone = nextPhone;
-      if (this.auth.compactPhone(user.phone) !== this.auth.compactPhone(nextPhone)) {
+      if (this.auth.compactPhone(user.phone) !== nextPhone) {
         account.phoneVerifiedAt = null;
         await this.auth.forgetPhoneChallenges(userId);
       }

@@ -21,6 +21,7 @@ export class User extends BaseEntity {
   @Column({ type: 'timestamptz', nullable: true })
   emailVerifiedAt?: Date | null;
 
+  @Index({ unique: true })
   @Column({ type: 'varchar', length: 32, nullable: true })
   phone?: string | null;
 

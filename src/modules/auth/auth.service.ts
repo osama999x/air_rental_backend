@@ -11,7 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { OAuth2Client } from 'google-auth-library';
 import { createVerify } from 'crypto';
-import { MoreThan, Repository } from 'typeorm';
+import { MoreThan, QueryFailedError, Repository } from 'typeorm';
 import {
   AuthIdentity,
   DeviceSession,
@@ -47,6 +47,8 @@ import { resolveActiveRole } from '../access/access.policy';
 
 @Injectable()
 export class AuthService {
+  private readonly signupLocks = new Set<string>();
+
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(AuthIdentity) private readonly identities: Repository<AuthIdentity>,
@@ -75,61 +77,49 @@ export class AuthService {
     timezone?: string;
   }) {
     const email = normalizeEmail(input.email);
-    const existing = await this.users.findOne({ where: { email } });
-    if (existing?.emailVerifiedAt) {
-      throw new ConflictException('An account with this email already exists');
-    }
-    if (existing) {
-      await this.users.update(
-        { id: existing.id },
-        {
+    const phone = input.phone?.trim() ? this.normalizePhone(input.phone) : null;
+    const lockKeys = [`email:${email}`, ...(phone ? [`phone:${phone}`] : [])];
+    this.claimSignupLocks(lockKeys);
+    try {
+      await this.assertEmailAvailableForSignup(email);
+      if (phone) await this.assertPhoneAvailable(phone);
+      const user = await this.users.save(
+        this.users.create({
+          email,
           passwordHash: await PasswordHashUtil.hash(input.password),
           firstName: input.firstName,
           lastName: input.lastName,
-          phone: input.phone ?? existing.phone,
-          preferredLanguage: input.preferredLanguage || existing.preferredLanguage || 'en',
-          timezone: input.timezone || existing.timezone || 'UTC',
-        },
+          phone,
+          preferredLanguage: input.preferredLanguage || 'en',
+          timezone: input.timezone || 'UTC',
+          status: UserStatus.ACTIVE,
+        }),
       );
-      await this.issueOtp(existing.id, email, OtpPurpose.VERIFY_EMAIL);
+      await this.identities.save(
+        this.identities.create({
+          userId: user.id,
+          provider: AuthProvider.LOCAL,
+          providerSubject: user.id,
+          email,
+        }),
+      );
+      await this.issueOtp(user.id, email, OtpPurpose.VERIFY_EMAIL);
       await this.audit.record({
-        actorUserId: existing.id,
+        actorUserId: user.id,
         actorType: 'USER',
-        action: 'auth.verification_resent',
+        action: 'auth.register',
         entityType: 'user',
-        entityId: existing.id,
+        entityId: user.id,
       });
-      return { userId: existing.id, verificationRequired: true };
+      return { userId: user.id, verificationRequired: true };
+    } catch (error) {
+      if (this.isUniqueViolation(error)) {
+        throw new ConflictException(this.signupConflictMessage(error));
+      }
+      throw error;
+    } finally {
+      this.releaseSignupLocks(lockKeys);
     }
-    const user = await this.users.save(
-      this.users.create({
-        email,
-        passwordHash: await PasswordHashUtil.hash(input.password),
-        firstName: input.firstName,
-        lastName: input.lastName,
-        phone: input.phone,
-        preferredLanguage: input.preferredLanguage || 'en',
-        timezone: input.timezone || 'UTC',
-        status: UserStatus.ACTIVE,
-      }),
-    );
-    await this.identities.save(
-      this.identities.create({
-        userId: user.id,
-        provider: AuthProvider.LOCAL,
-        providerSubject: user.id,
-        email,
-      }),
-    );
-    await this.issueOtp(user.id, email, OtpPurpose.VERIFY_EMAIL);
-    await this.audit.record({
-      actorUserId: user.id,
-      actorType: 'USER',
-      action: 'auth.register',
-      entityType: 'user',
-      entityId: user.id,
-    });
-    return { userId: user.id, verificationRequired: true };
   }
 
   async verifyEmail(email: string, code: string, meta: RequestMeta) {
@@ -597,10 +587,7 @@ export class AuthService {
 
   async sendPhoneCode(user: User, phone: string) {
     const destination = this.normalizePhone(phone);
-    const taken = await this.users.findOne({ where: { phone: destination } });
-    if (taken && taken.id !== user.id && taken.phoneVerifiedAt) {
-      throw new ConflictException('That phone number is already verified on another account');
-    }
+    await this.assertPhoneAvailable(destination, user.id);
     if (!this.sms.configured()) {
       return { phone: destination, sent: false, reason: 'SMS_NOT_CONFIGURED' };
     }
@@ -615,6 +602,7 @@ export class AuthService {
 
   async verifyPhoneCode(user: User, phone: string, code: string) {
     const destination = this.normalizePhone(phone);
+    await this.assertPhoneAvailable(destination, user.id);
     await this.consumeOtp(user.id, destination, OtpPurpose.VERIFY_PHONE, code);
     user.phone = destination;
     user.phoneVerifiedAt = new Date();
@@ -674,6 +662,7 @@ export class AuthService {
       throw new BadRequestException(phoneMessage(language, 'invalidPhone'));
     }
     await this.matchSavedPhoneOtp(user.id, destination, code, language);
+    await this.assertPhoneAvailable(destination, user.id);
     user.phone = destination;
     user.phoneVerifiedAt = new Date();
     await this.users.save(user);
@@ -689,6 +678,75 @@ export class AuthService {
       .trim()
       .replace(/[\s()-]/g, '');
     return compact || null;
+  }
+
+  async assertPhoneAvailable(phone: string, exceptUserId?: string) {
+    const existing = await this.findByPhone(phone);
+    if (!existing || existing.id === exceptUserId) return;
+    if (!existing.emailVerifiedAt) {
+      throw new ConflictException(
+        'Signup is already in progress for this phone number. Use a different number, or sign in with the existing account.',
+      );
+    }
+    throw new ConflictException('An account with this phone number already exists.');
+  }
+
+  private async assertEmailAvailableForSignup(email: string) {
+    const existing = await this.users.findOne({ where: { email } });
+    if (!existing) return;
+    if (!existing.emailVerifiedAt) {
+      throw new ConflictException(
+        'Signup is already in progress for this email. Verify the code we sent, or sign in.',
+      );
+    }
+    throw new ConflictException('An account with this email already exists. Sign in instead.');
+  }
+
+  private async findByPhone(phone: string) {
+    const compact = this.compactPhone(phone);
+    if (!compact) return null;
+    return this.users
+      .createQueryBuilder('user')
+      .where(
+        "REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(user.phone, ''), ' ', ''), '(', ''), ')', ''), '-', '') = :phone",
+        { phone: compact },
+      )
+      .getOne();
+  }
+
+  private claimSignupLocks(keys: string[]) {
+    if (keys.some((key) => this.signupLocks.has(key))) {
+      throw new ConflictException(
+        'Signup is already in progress for this email or phone number. Wait a moment and try again.',
+      );
+    }
+    for (const key of keys) this.signupLocks.add(key);
+  }
+
+  private releaseSignupLocks(keys: string[]) {
+    for (const key of keys) this.signupLocks.delete(key);
+  }
+
+  private isUniqueViolation(error: unknown) {
+    if (!(error instanceof QueryFailedError) && !(error as { code?: string })?.code) return false;
+    const code =
+      (error as { code?: string }).code ||
+      (error as QueryFailedError & { driverError?: { code?: string } }).driverError?.code;
+    return code === '23505' || code === 'ER_DUP_ENTRY';
+  }
+
+  private signupConflictMessage(error: unknown) {
+    const detail = String(
+      (error as { detail?: string; driverError?: { detail?: string; message?: string }; message?: string }).detail ||
+        (error as { driverError?: { detail?: string; message?: string } }).driverError?.detail ||
+        (error as { driverError?: { message?: string } }).driverError?.message ||
+        (error as { message?: string }).message ||
+        '',
+    ).toLowerCase();
+    if (detail.includes('phone')) {
+      return 'Signup is already in progress or an account with this phone number already exists.';
+    }
+    return 'Signup is already in progress or an account with this email already exists. Verify the code we sent, or sign in.';
   }
 
   private async deliverPhoneOtp(userId: string, destination: string, language: string) {
