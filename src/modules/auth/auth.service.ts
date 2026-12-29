@@ -114,7 +114,7 @@ export class AuthService {
       return { userId: user.id, verificationRequired: true };
     } catch (error) {
       if (this.isUniqueViolation(error)) {
-        throw new ConflictException(this.signupConflictMessage(error));
+        throw await this.signupUniqueConflict(email, phone);
       }
       throw error;
     } finally {
@@ -684,22 +684,24 @@ export class AuthService {
     const existing = await this.findByPhone(phone);
     if (!existing || existing.id === exceptUserId) return;
     if (!existing.emailVerifiedAt) {
-      throw new ConflictException(
+      throw this.signupConflict(
+        'SIGNUP_IN_PROGRESS_PHONE',
         'Signup is already in progress for this phone number. Use a different number, or sign in with the existing account.',
       );
     }
-    throw new ConflictException('An account with this phone number already exists.');
+    throw this.signupConflict('PHONE_EXISTS', 'An account with this phone number already exists.');
   }
 
   private async assertEmailAvailableForSignup(email: string) {
     const existing = await this.users.findOne({ where: { email } });
     if (!existing) return;
     if (!existing.emailVerifiedAt) {
-      throw new ConflictException(
+      throw this.signupConflict(
+        'SIGNUP_IN_PROGRESS_EMAIL',
         'Signup is already in progress for this email. Verify the code we sent, or sign in.',
       );
     }
-    throw new ConflictException('An account with this email already exists. Sign in instead.');
+    throw this.signupConflict('EMAIL_EXISTS', 'An account with this email already exists. Sign in instead.');
   }
 
   private async findByPhone(phone: string) {
@@ -716,7 +718,8 @@ export class AuthService {
 
   private claimSignupLocks(keys: string[]) {
     if (keys.some((key) => this.signupLocks.has(key))) {
-      throw new ConflictException(
+      throw this.signupConflict(
+        'SIGNUP_IN_PROGRESS',
         'Signup is already in progress for this email or phone number. Wait a moment and try again.',
       );
     }
@@ -735,18 +738,35 @@ export class AuthService {
     return code === '23505' || code === 'ER_DUP_ENTRY';
   }
 
-  private signupConflictMessage(error: unknown) {
-    const detail = String(
-      (error as { detail?: string; driverError?: { detail?: string; message?: string }; message?: string }).detail ||
-        (error as { driverError?: { detail?: string; message?: string } }).driverError?.detail ||
-        (error as { driverError?: { message?: string } }).driverError?.message ||
-        (error as { message?: string }).message ||
-        '',
-    ).toLowerCase();
-    if (detail.includes('phone')) {
-      return 'Signup is already in progress or an account with this phone number already exists.';
+  private signupConflict(code: string, message: string) {
+    return new ConflictException({ message, code });
+  }
+
+  private async signupUniqueConflict(email: string, phone: string | null) {
+    const byEmail = await this.users.findOne({ where: { email } });
+    if (byEmail) {
+      return byEmail.emailVerifiedAt
+        ? this.signupConflict('EMAIL_EXISTS', 'An account with this email already exists. Sign in instead.')
+        : this.signupConflict(
+            'SIGNUP_IN_PROGRESS_EMAIL',
+            'Signup is already in progress for this email. Verify the code we sent, or sign in.',
+          );
     }
-    return 'Signup is already in progress or an account with this email already exists. Verify the code we sent, or sign in.';
+    if (phone) {
+      const byPhone = await this.findByPhone(phone);
+      if (byPhone) {
+        return byPhone.emailVerifiedAt
+          ? this.signupConflict('PHONE_EXISTS', 'An account with this phone number already exists.')
+          : this.signupConflict(
+              'SIGNUP_IN_PROGRESS_PHONE',
+              'Signup is already in progress for this phone number. Use a different number, or sign in with the existing account.',
+            );
+      }
+    }
+    return this.signupConflict(
+      'SIGNUP_IN_PROGRESS',
+      'Signup is already in progress for this email or phone number. Wait a moment and try again.',
+    );
   }
 
   private async deliverPhoneOtp(userId: string, destination: string, language: string) {
